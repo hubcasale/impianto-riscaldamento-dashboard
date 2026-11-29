@@ -95,12 +95,13 @@ Apre una finestra con poche righe su cosa sta succedendo: la caldaia (in lavoro,
 
 ## Pulsante «Grafici»
 
-Lo storico (dal recorder di Home Assistant, nessuna libreria esterna) a gruppi: *Temperature*, *Caldaia*, *Puffer* (le sonde dell'accumulo con i nomi di Home Assistant: *Puffer alto (S3)*, *Puffer basso (S2)*, *Puffer S. BOILER (caldaia)*…), *AllSky*, *Irraggiamento* e *Solare*, più un *Confronto libero*.
+Lo storico (dal recorder di Home Assistant, nessuna libreria esterna) a gruppi: *Temperature*, *Caldaia*, *Puffer* (le sonde dell'accumulo con i nomi di Home Assistant: *Puffer alto (S3)*, *Puffer basso (S2)*, *Puffer S. BOILER (caldaia)*…), *Acqua calda*, *AllSky*, *Irraggiamento* e *Solare*, più un *Confronto libero*.
 
 - **Periodo:** 6 ore, 24 ore, 3 o 7 giorni.
 - **Sovrapporre:** ogni serie si accende e si spegne; «Confronta con il periodo prima» disegna in tratteggio lo stesso intervallo precedente; «Confronta le forme (0–100 %)» riporta ogni serie al proprio minimo-massimo.
 - **Leggere i valori:** il cursore mostra i valori di tutte le serie; sotto, valore, minimo, media e massimo.
 - **Stato della caldaia:** una fascia colorata sotto il grafico (in lavoro, accensione, ECO STOP, spenta).
+- **Acqua calda:** la calda verso le utenze, la fredda dalla rete e la sonda S. BOILER; la fascia sotto il grafico segna i **prelievi** (`dhw_draw`). Sotto, il riepilogo del periodo: numero di prelievi, minuti in tutto, il più lungo, una colonna per giorno e gli ultimi prelievi con durata e calo della fredda (`dhw_drop`). La durata è indicativa.
 
 `charts: false` lo toglie. Logica in `src/charts-logic.ts`, disegno in `src/charts-dialog.ts`.
 
@@ -134,9 +135,9 @@ Nella finestra **Stato** la scheda spiega anche il sole: dietro le colline, libe
 - **Sei sonde NTC 10k** (connettore D-sub 15, colori e posizioni in `docs/riepilogo-collegamenti-centralina.pdf`): ingresso della serpentina solare, pozzetto b (la sonda del consenso), mandata e ritorno dei termosifoni, acqua calda miscelata e fredda alla valvola miscelatrice.
 - **Consenso della pompa dei termosifoni**: il relè 1 è collegato su **COM–NC**, quindi a centralina spenta la pompa segue il cronotermostato; la centralina la **blocca** soltanto quando il pozzetto b è sotto 40 °C (libera sopra 42 °C), in modo Automatico o Manuale. Un relè Finder sul filo del cronotermostato le dice quando c'è chiamata. Il relè 2 (consenso alla caldaia) è montato ma non ancora collegato.
 - **Caldaia in Bluetooth diretto** (componente `esphome/components/nobis_ble/`, protocollo Micronova del modulo T009): legge i registri della caldaia ogni 30 s e, con le azioni `nobis_registri` e `nobis_comando`, fa da ponte per l'integrazione `aguaiot_hubcasale` nella modalità «Tramite la centralina».
-- **Acqua calda**: dalla velocità con cui scende la sonda dell'acqua fredda riconosce i **prelievi** («Acqua calda: prelievo», con la fredda minima e il calo dell'ultimo prelievo). Riconosce l'inizio, non la fine: la durata non si misura.
+- **Acqua calda**: dalla velocità con cui scende la sonda dell'acqua fredda riconosce i **prelievi** («Acqua calda: prelievo», con la fredda minima e il calo dell'ultimo prelievo). Il prelievo si chiude dopo 90 secondi senza altri cali, quindi la durata è indicativa.
 - **Termosifoni**: «Termosifoni differenza» (mandata − ritorno) vale solo con la pompa in moto da almeno 3 minuti. La pompa (Ebara EGO W1 25/60-130) ha uno Shelly EM Mini Gen4 in serie (`sensor.pompa_riscaldamento_potenza`, schema `docs/schema-shelly-pompa.svg`) per stimarne la portata e quindi la potenza ceduta ai termosifoni.
-- **Display** (`esphome/display-centralina.yaml`, ELEGOO 2,8" con LVGL): riceve una riga di dati in seriale ogni 2 secondi e mostra le pagine Schema, Solare, Caldaia, Impianto e Preferenze; dalla pagina Impianto si comanda il consenso della pompa.
+- **Display** (`esphome/display-centralina.yaml`, ELEGOO 2,8" con LVGL): riceve una riga di dati in seriale ogni 2 secondi e mostra le pagine Schema, Solare, Caldaia, Impianto, Pellet e Preferenze; dalla pagina Impianto si comanda il consenso della pompa, dalla pagina Pellet si registrano i sacchi versati e la quota misurata nel serbatoio (la centralina li passa a Home Assistant con l'evento `esphome.centralina_pellet`, gestito da `caldaia_pellet_serbatoio.yaml`).
 - **Guardiano della rete**: se la rete c'era e manca da 3 minuti la scheda si riavvia (il modulo W5500 può bloccarsi per un disturbo).
 
 ## Pacchetti di Home Assistant

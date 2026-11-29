@@ -305,6 +305,8 @@ export interface GroupDef {
   title: string;
   /** se true, tutte le serie sono sulla scala 0-100 % (per confrontare le forme) */
   normalized?: boolean;
+  /** fascia sotto il grafico: stato della caldaia (predefinito) oppure i prelievi di acqua calda */
+  strip?: "stove" | "draw";
   series: SeriesDef[];
 }
 
@@ -329,6 +331,8 @@ const S = {
   stationCorr: { id: "stationCorr", entityKey: "irr_station_corrected", label: "Irraggiamento orizzontale (stazione, corretto)", unit: "W/m²", color: "#f59e0b", axis: "l", decimals: 0 },
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m²", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
+  dhwHot: { id: "dhwHot", entityKey: "dhw_hot", label: "Acqua calda verso le utenze (miscelata)", unit: "°C", color: "#ef4444", axis: "l", decimals: 1 },
+  dhwCold: { id: "dhwCold", entityKey: "dhw_cold", label: "Acqua fredda dalla rete", unit: "°C", color: "#3b82f6", axis: "l", decimals: 1 },
   collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 },
 } satisfies Record<string, SeriesDef>;
 
@@ -350,6 +354,12 @@ export const CHART_GROUPS: GroupDef[] = [
     id: "puffer",
     title: "Puffer",
     series: [on(S.boilerTop), on(S.boilerBottom), on(S.puffer), on(S.integIn), on(S.integOut)],
+  },
+  {
+    id: "acqua",
+    title: "Acqua calda",
+    strip: "draw",
+    series: [on(S.dhwHot), on(S.dhwCold), on(S.puffer), off(S.boilerTop), off(S.integOut)],
   },
   {
     id: "irraggiamento",
@@ -440,4 +450,86 @@ export function formatValue(v: number | null | undefined, def: Pick<SeriesDef, "
 export function normalizeValue(v: number, st: Pick<Stats, "min" | "max">): number {
   if (st.max - st.min < 1e-9) return 0.5;
   return (v - st.min) / (st.max - st.min);
+}
+
+// ---------------------------------------------------------------------------
+// Prelievi di acqua calda (binary_sensor della centralina)
+// ---------------------------------------------------------------------------
+
+export interface Draw {
+  from: number;
+  to: number;
+  /** ancora in corso alla fine del periodo */
+  open: boolean;
+  /** calo della fredda (°C) registrato alla fine del prelievo, se c'è */
+  drop: number | null;
+}
+
+/**
+ * I prelievi (tratti «on») nel periodo [t0, t1]. Il calo si prende dal sensore «calo ultimo prelievo»,
+ * che la centralina aggiorna quando il prelievo finisce: la prima lettura tra la fine e 5 minuti dopo.
+ */
+export function drawsIn(states: StatePt[], t0: number, t1: number, drops: Pt[] = []): Draw[] {
+  return statusSegments(states, t0, t1)
+    .filter((s) => s.state === "on")
+    .map((s) => {
+      const open = s.to >= t1;
+      const d = open ? undefined : drops.find((p) => p.t >= s.to - 30000 && p.t <= s.to + 300000);
+      return { from: s.from, to: s.to, open, drop: d ? d.v : null };
+    });
+}
+
+export interface DrawSummary {
+  count: number;
+  /** minuti in tutto */
+  minutes: number;
+  /** il prelievo più lungo, in minuti */
+  longest: number;
+}
+
+export function drawSummary(draws: Draw[]): DrawSummary {
+  let minutes = 0;
+  let longest = 0;
+  for (const d of draws) {
+    const m = (d.to - d.from) / 60000;
+    minutes += m;
+    if (m > longest) longest = m;
+  }
+  return { count: draws.length, minutes, longest };
+}
+
+export interface DrawDay {
+  /** mezzanotte del giorno (ora locale) */
+  day: number;
+  count: number;
+  minutes: number;
+}
+
+/** Prelievi e minuti per giorno, dal giorno di t0 a quello di t1; un prelievo conta nel giorno in cui comincia. */
+export function drawsByDay(draws: Draw[], t0: number, t1: number): DrawDay[] {
+  const out: DrawDay[] = [];
+  const d = new Date(t0);
+  d.setHours(0, 0, 0, 0);
+  while (d.getTime() <= t1) {
+    const day = d.getTime();
+    d.setDate(d.getDate() + 1); // passa bene anche i cambi dell'ora legale
+    const next = d.getTime();
+    const mine = draws.filter((x) => x.from >= day && x.from < next);
+    out.push({ day, count: mine.length, minutes: mine.reduce((a, x) => a + (x.to - x.from) / 60000, 0) });
+  }
+  return out;
+}
+
+/** "3 min", "45 s", "1 h 05" */
+export function formatMinutes(m: number): string {
+  if (m < 1) return `${Math.round(m * 60)} s`;
+  if (m < 60) return `${Math.round(m)} min`;
+  const h = Math.floor(m / 60);
+  return `${h} h ${String(Math.round(m - h * 60)).padStart(2, "0")}`;
+}
+
+/** "lun 30" */
+export function formatDay(t: number): string {
+  const d = new Date(t);
+  return `${DAYS[d.getDay()]} ${d.getDate()}`;
 }

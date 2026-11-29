@@ -86,6 +86,7 @@ class NobisBle : public PollingComponent, public ble_client::BLEClientNode {
   std::string ultimo_errore_;
   bool esterno_finito_{true};
   bool esterno_ok_{false};
+  bool esterno_scrittura_{false};
   std::string esterno_risposta_;
 };
 

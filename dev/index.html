@@ -260,6 +260,13 @@ const PEL = (() => {
   return { rem, tot, now, t0 };
 })();
 set("sensor.caldaia_pellet_serbatoio", PEL.rem[PEL.rem.length - 1][1], { unit_of_measurement: "kg" });
+// acqua calda sanitaria (sonde sui tubi della centralina); prelievi finti: alle 7:10 (4 min), 13:30 (1 min), 21:00 (6 min) di ogni giorno
+set("sensor.locale_caldaia_centralina_caldaia_acs_miscelata", 34.7, { unit_of_measurement: "°C" });
+set("sensor.locale_caldaia_centralina_caldaia_acs_fredda", 16.8, { unit_of_measurement: "°C" });
+set("binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo", "off", {});
+set("sensor.locale_caldaia_centralina_caldaia_acqua_calda_calo_ultimo_prelievo", 8.4, { unit_of_measurement: "°C" });
+const DRAWS = [[7 * 60 + 10, 4], [13 * 60 + 30, 1], [21 * 60, 6]];
+const inDraw = (t) => { const d = new Date(t), m = d.getHours() * 60 + d.getMinutes() + d.getSeconds() / 60; return DRAWS.find(([a, l]) => m >= a && m < a + l); };
 const hass = {
   states: S,
   // storico finto per la finestra dei grafici: curve plausibili ogni 5 minuti
@@ -296,11 +303,25 @@ const hass = {
     const out = {};
     const cycle = (t) => { const h = (t / 3600000) % 6; return h < 0.4 ? "START" : h < 2.2 ? "WORK" : h < 4.5 ? "ECO STOP" : "OFF"; };
     for (const id of msg.entity_ids) {
+      if (id.endsWith("acqua_calda_prelievo") || id.endsWith("calo_ultimo_prelievo")) {
+        const ev = [{ s: id.endsWith("prelievo") && !id.includes("calo") ? "off" : "7.5", lu: a / 1000 }];
+        const d0 = new Date(a); d0.setHours(0, 0, 0, 0);
+        for (let day = d0.getTime(); day <= b; day += 86400000) for (const [m, l] of DRAWS) {
+          const on = day + m * 60000, off = on + l * 60000;
+          if (on <= a || on > b) continue;
+          if (id.includes("calo")) { if (off + 1000 <= b) ev.push({ s: (4 + l * 1.2).toFixed(1), lu: (off + 1000) / 1000 }); }
+          else { ev.push({ s: "on", lu: on / 1000 }); if (off <= b) ev.push({ s: "off", lu: off / 1000 }); }
+        }
+        out[id] = ev;
+        continue;
+      }
       const arr = [];
       for (let t = a; t <= b; t += 300000) {
         const ph = t / 3600000, day = (t / 3600000 / 24) * 2 * Math.PI, h6 = (ph % 6) / 6;
         let v;
         if (id.includes("casale_stato")) { arr.push({ s: cycle(t), lu: t / 1000 }); continue; }
+        if (id.endsWith("acs_miscelata")) { arr.push({ s: (inDraw(t) ? 44 : 30 + 4 * Math.sin(ph)).toFixed(1), lu: t / 1000 }); continue; }
+        if (id.endsWith("acs_fredda")) { arr.push({ s: (inDraw(t) ? 11.5 : 16.5 + 0.6 * Math.sin(ph)).toFixed(1), lu: t / 1000 }); continue; }
         else if (id.includes("sensore_") && id.endsWith("_temperature")) v = 20.5 + 1.6 * Math.sin(day - 2) + 0.3 * Math.sin(h6 * 6.28 + id.length);
         else if (id.includes("sensore_") && id.endsWith("_humidity")) v = 60 + 8 * Math.sin(day + 1) + 3 * Math.sin(h6 * 6.28 + id.length);
         else if (id.includes("puffer")) v = 48 + 16 * Math.sin(h6 * 2 * Math.PI - 1);

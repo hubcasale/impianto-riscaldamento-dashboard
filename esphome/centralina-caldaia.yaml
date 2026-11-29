@@ -169,6 +169,7 @@ uart:
     rx_pin: GPIO16
     baud_rate: 9600
     # Comandi che arrivano dal display (pin 16):  $K,modo,0|1   $K,blocco,<gradi>   $K,libera,<gradi>   $K,rele1,0|1
+    #   $K,sacchi,<n> (sacchi di pellet versati)   $K,quota,<cm> (quota misurata dalla sommita'): vanno a Home Assistant
     debug:
       direction: RX
       dummy_receiver: true
@@ -192,14 +193,38 @@ uart:
               auto c = id(soglia_libera).make_call(); c.set_value(val); c.perform();
             } else if (chiave == "rele1" && id(consenso_modo).current_option() == std::string("Manuale")) {
               if (val > 0.5f) id(rele_pompa).turn_on(); else id(rele_pompa).turn_off();
+            } else if ((chiave == "sacchi" && val > 0.0f && val <= 8.0f) || (chiave == "quota" && val >= 0.0f && val <= 94.0f)) {
+              // il conto del pellet sta in Home Assistant: senza collegamento il dato non si puo' registrare
+              if (api::global_api_server != nullptr && api::global_api_server->is_connected())
+                id(invia_pellet).execute(chiave, val);
+              else
+                ESP_LOGW("display", "pellet: Home Assistant non collegato, dato non inviato");
             }
 
 # Ogni 2 secondi una riga di testo al display, cosi' lo schema funziona anche senza rete:
 #   $C,S1,S2,S3,S4,pompa,calore,A0,A1,A2,A3,ACSmisc,ACSfredda,termostato,rele1,rele2,modo,blocco,libera,vbus
-#   (dal 29/11/2026 in coda: 8 campi della caldaia e il prelievo di acqua calda in corso 0/1, 28 campi in tutto)
+#   (dal 29/11/2026 in coda: 8 campi della caldaia, il prelievo di acqua calda in corso 0/1, i chili di pellet nel serbatoio
+#   e i giorni di autonomia (da Home Assistant) e Home Assistant collegato 0/1: 31 campi in tutto)
 #   S1 collettore, S2 puffer basso, S3 puffer alto, S4 ritorno: dal regolatore solare (VBus); calore in Wh;
 #   termostato/rele1/rele2/vbus: 0 o 1; modo: 0 automatico, 1 manuale. "nan" dove la misura manca.
 #   In coda 8 campi della caldaia: caldaia_ble (0/1), stato, acqua, boiler, fumi, potenza, pressione, allarme.
+# Dati del serbatoio del pellet inseriti dal display: evento per Home Assistant (pacchetto caldaia_pellet_serbatoio.yaml,
+# automazione «Pellet - dati dal display della centralina»). Gli eventi esphome.* non richiedono permessi nell'integrazione.
+script:
+  - id: invia_pellet
+    parameters:
+      tipo: string
+      valore: float
+    then:
+      - homeassistant.event:
+          event: esphome.centralina_pellet
+          data:
+            tipo: !lambda return tipo;
+            valore: !lambda return valore;
+      - logger.log:
+          format: "pellet inviato a Home Assistant: %s = %.1f"
+          args: [tipo.c_str(), valore]
+
 interval:
   # PRELIEVI DI ACQUA CALDA (29/11/2026). La sonda viola sta sul tubo dell'acqua fredda accanto alla valvola miscelatrice:
   # a riposo e' scaldata dalla valvola (25-30 C), quando si apre l'acqua calda entra acqua fresca e scende in fretta
@@ -293,7 +318,7 @@ interval:
     then:
       - lambda: |-
           char riga[320];
-          snprintf(riga, sizeof(riga), "$C,%.1f,%.1f,%.1f,%.1f,%.0f,%.0f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.1f,%.1f,%d,%d,%.0f,%.1f,%.1f,%.0f,%.0f,%.1f,%.0f,%d\n",
+          snprintf(riga, sizeof(riga), "$C,%.1f,%.1f,%.1f,%.1f,%.0f,%.0f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.1f,%.1f,%d,%d,%.0f,%.1f,%.1f,%.0f,%.0f,%.1f,%.0f,%d,%.1f,%.1f,%d\n",
                    id(vb_s1).state, id(vb_s2).state, id(vb_s3).state, id(vb_s4).state, id(vb_pompa1).state, id(vb_calore).state,
                    id(t_solare_ingresso).state, id(t_puffer_b).state, id(t_solare_uscita).state, id(t_puffer_c).state,
                    id(t_acs_miscelata).state, id(t_acs_fredda).state,
@@ -304,7 +329,9 @@ interval:
                    (id(caldaia_ble_attivo).state && id(caldaia).dati_validi()) ? 1 : 0,
                    id(caldaia).reg(8), id(caldaia).reg(39) / 2.0f, id(caldaia).reg(26) / 2.0f, id(caldaia).reg(2),
                    (id(caldaia).reg(11) + 3.0f) * 10.0f, id(caldaia).reg(31) / 10.0f, id(caldaia).reg(34),
-                   id(acs_prelievo).state ? 1 : 0);
+                   id(acs_prelievo).state ? 1 : 0,
+                   id(ha_pellet_kg).state, id(ha_pellet_giorni).state,
+                   (api::global_api_server != nullptr && api::global_api_server->is_connected()) ? 1 : 0);
           id(uart_display).write_str(riga);
 
 # ---------- SONDE NTC 10k B3950 della scheda rev D ----------
@@ -332,7 +359,30 @@ ads1115:
 vbus:
   uart_id: uart_vbus
 
+debug:
+  update_interval: 60s
+
 sensor:
+  # pellet nel serbatoio, da Home Assistant (per la pagina «Pellet» del display)
+  - platform: homeassistant
+    id: ha_pellet_kg
+    entity_id: sensor.caldaia_pellet_serbatoio
+    internal: true
+  - platform: homeassistant
+    id: ha_pellet_giorni
+    entity_id: sensor.caldaia_pellet_serbatoio_giorni
+    internal: true
+  # diagnostica del carico: memoria libera e durata massima del ciclo principale
+  - platform: debug
+    free:
+      name: "Memoria libera"
+      entity_category: diagnostic
+    block:
+      name: "Blocco di memoria piu' grande"
+      entity_category: diagnostic
+    loop_time:
+      name: "Durata del ciclo"
+      entity_category: diagnostic
   # tensioni dei sei canali
   - platform: ads1115
     ads1115_id: ads_sonde

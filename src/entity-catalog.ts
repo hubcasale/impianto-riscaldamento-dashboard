@@ -25,6 +25,10 @@ export const ENTITY_GROUPS: EntityGroup[] = [
       { key: "coil_integ_out", label: "Pozzetto b lato caldaia (minima riscaldamento)" },
       { key: "puffer_left_b", label: "Pozzetto b lato riscaldamento (sonda della caldaia)" },
       { key: "puffer_left_c", label: "Pozzetto c lato riscaldamento (sonda della caldaia)" },
+      { key: "dhw_hot", label: "Acqua calda verso le utenze (tubo, miscelata)" },
+      { key: "dhw_cold", label: "Acqua fredda dalla rete (tubo)" },
+      { key: "dhw_draw", label: "Prelievo di acqua calda in corso" },
+      { key: "dhw_drop", label: "Calo della fredda nell'ultimo prelievo" },
     ],
   },
   {

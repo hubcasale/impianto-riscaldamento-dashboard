@@ -52,6 +52,15 @@ wifi:
 captive_portal:
 
 globals:
+  - id: v_sacchi
+    type: float
+    initial_value: "1.0"
+  - id: v_quota
+    type: float
+    initial_value: "30.0"
+  - id: v_ha
+    type: int
+    initial_value: "0"
   - id: righe_buone
     type: int
     initial_value: "0"
@@ -96,7 +105,7 @@ uart:
           coda.erase(0, fine_riga + 1);
           size_t p = riga.rfind("$C,");
           if (p == std::string::npos) return;
-          const int N = 28;       // 19 campi di base + 8 della caldaia + prelievo acqua calda (le centraline vecchie ne mandano 19)
+          const int N = 31;       // 19 di base + 8 della caldaia + prelievo acqua calda + pellet kg, giorni, Home Assistant (le centraline vecchie ne mandano 19)
           float v[N]; int n = 0;
           const char *c = riga.c_str() + p + 3;
           while (n < N) {
@@ -133,6 +142,13 @@ uart:
           lv_label_set_text(id(l_basso), t(v[1]).c_str()); lv_obj_set_style_bg_color(id(f_basso), colore(v[1]), 0);
           lv_label_set_text(id(l_acsm), t(v[10]).c_str());
           bool prelievo = !std::isnan(v[27]) && v[27] > 0.5f;
+          // ---- pellet (da Home Assistant, via centralina)
+          id(v_ha) = (!std::isnan(v[30]) && v[30] > 0.5f) ? 1 : 0;
+          if (buono(v[28])) snprintf(b, sizeof(b), "%.0f kg", v[28]); else snprintf(b, sizeof(b), "-- kg");
+          lv_label_set_text(id(l_pel_kg), b);
+          if (buono(v[29])) snprintf(b, sizeof(b), "circa %.0f giorni", v[29]); else snprintf(b, sizeof(b), "");
+          lv_label_set_text(id(l_pel_gg), b);
+          if (!id(v_ha)) lv_label_set_text(id(l_pel_msg), "Home Assistant non collegato");
           snprintf(b, sizeof(b), prelievo ? "prelievo in corso" : "fredda %s", t(v[11]).c_str()); lv_label_set_text(id(l_acsf), b);
           lv_obj_set_style_text_color(id(l_acsf), prelievo ? lv_color_hex(0x63B3ED) : lv_color_hex(0x9AA4B1), 0);
           bool bloccata = v[13] > 0.5f;
@@ -261,8 +277,8 @@ script:
       n: int
     then:
       - lambda: |-
-          lv_obj_t *b[5] = {id(nav_0), id(nav_1), id(nav_2), id(nav_3), id(nav_4)};
-          for (int i = 0; i < 5; i++) lv_obj_set_style_bg_color(b[i], i == n ? lv_color_hex(0x2B6CB0) : lv_color_hex(0x1B2128), 0);
+          lv_obj_t *b[6] = {id(nav_0), id(nav_1), id(nav_2), id(nav_3), id(nav_4), id(nav_5)};
+          for (int i = 0; i < 6; i++) lv_obj_set_style_bg_color(b[i], i == n ? lv_color_hex(0x2B6CB0) : lv_color_hex(0x1B2128), 0);
   - id: cambia_standby
     parameters:
       passo: int
@@ -354,7 +370,7 @@ lvgl:
           id: nav_0
           x: 0
           y: 196
-          width: 80
+          width: 64
           height: 44
           bg_color: 0x1B2128
           bg_opa: COVER
@@ -376,9 +392,9 @@ lvgl:
                 n: 0
       - button:
           id: nav_1
-          x: 80
+          x: 64
           y: 196
-          width: 80
+          width: 64
           height: 44
           bg_color: 0x1B2128
           bg_opa: COVER
@@ -400,9 +416,9 @@ lvgl:
                 n: 1
       - button:
           id: nav_2
-          x: 160
+          x: 128
           y: 196
-          width: 80
+          width: 64
           height: 44
           bg_color: 0x1B2128
           bg_opa: COVER
@@ -424,9 +440,9 @@ lvgl:
                 n: 2
       - button:
           id: nav_3
-          x: 240
+          x: 192
           y: 196
-          width: 80
+          width: 64
           height: 44
           bg_color: 0x1B2128
           bg_opa: COVER
@@ -446,6 +462,30 @@ lvgl:
             - script.execute:
                 id: evidenzia
                 n: 3
+      - button:
+          id: nav_5
+          x: 256
+          y: 196
+          width: 64
+          height: 44
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x101418
+          radius: 0
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "Pellet"
+                text_font: montserrat_12
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_pellet
+            - script.execute:
+                id: evidenzia
+                n: 5
       - button:
           id: nav_4
           x: 282
@@ -1105,6 +1145,198 @@ lvgl:
             text: "--"
             text_font: montserrat_12
             text_color: 0x9AA4B1
+    - id: p_pellet
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - label:
+            x: 12
+            y: 6
+            text: "Pellet nel serbatoio"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_pel_kg
+            x: 12
+            y: 22
+            text: "-- kg"
+            text_font: montserrat_22
+            text_color: 0xF6AD55
+        - label:
+            id: l_pel_gg
+            x: 120
+            y: 30
+            text: ""
+            text_font: montserrat_14
+            text_color: 0xE8EAED
+        - label:
+            id: l_pel_msg
+            x: 12
+            y: 52
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x68D391
+        - label:
+            x: 12
+            y: 70
+            text: "Sacchi versati"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 12
+            y: 86
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "-"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(v_sacchi) = std::max(0.5f, id(v_sacchi) - 0.5f);
+                  char t[16]; snprintf(t, sizeof(t), "%.1f", id(v_sacchi)); lv_label_set_text(id(l_sacchi), t);
+        - label:
+            id: l_sacchi
+            x: 62
+            y: 94
+            text: "1.0"
+            text_font: montserrat_18
+            text_color: 0xE8EAED
+        - button:
+            x: 116
+            y: 86
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "+"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(v_sacchi) = std::min(8.0f, id(v_sacchi) + 0.5f);
+                  char t[16]; snprintf(t, sizeof(t), "%.1f", id(v_sacchi)); lv_label_set_text(id(l_sacchi), t);
+        - button:
+            x: 164
+            y: 86
+            width: 144
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Registra sacchi"
+                  text_font: montserrat_14
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  if (!id(v_ha)) { lv_label_set_text(id(l_pel_msg), "Home Assistant non collegato"); return; }
+                  char r[32]; snprintf(r, sizeof(r), "$K,sacchi,%.1f\n", id(v_sacchi)); id(uart_centralina).write_str(r);
+                  char t[40]; snprintf(t, sizeof(t), "Registrati %.1f sacchi", id(v_sacchi)); lv_label_set_text(id(l_pel_msg), t);
+        - label:
+            x: 12
+            y: 130
+            text: "Quota misurata dalla sommita'"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 12
+            y: 146
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "-"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(v_quota) = std::max(0.0f, id(v_quota) - 0.5f);
+                  char t[16]; snprintf(t, sizeof(t), "%.1f cm", id(v_quota)); lv_label_set_text(id(l_quota), t);
+        - label:
+            id: l_quota
+            x: 56
+            y: 154
+            text: "30.0 cm"
+            text_font: montserrat_18
+            text_color: 0xE8EAED
+        - button:
+            x: 116
+            y: 146
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "+"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(v_quota) = std::min(94.0f, id(v_quota) + 0.5f);
+                  char t[16]; snprintf(t, sizeof(t), "%.1f cm", id(v_quota)); lv_label_set_text(id(l_quota), t);
+        - button:
+            x: 164
+            y: 146
+            width: 144
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Registra quota"
+                  text_font: montserrat_14
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  if (!id(v_ha)) { lv_label_set_text(id(l_pel_msg), "Home Assistant non collegato"); return; }
+                  char r[32]; snprintf(r, sizeof(r), "$K,quota,%.1f\n", id(v_quota)); id(uart_centralina).write_str(r);
+                  char t[40]; snprintf(t, sizeof(t), "Registrata quota %.1f cm", id(v_quota)); lv_label_set_text(id(l_pel_msg), t);
     - id: p_pref
       bg_color: 0x101418
       bg_opa: COVER

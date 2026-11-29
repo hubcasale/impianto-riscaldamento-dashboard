@@ -157,3 +157,36 @@ test("le sonde dell'accumulo CLESS hanno tutte l'etichetta «Puffer …» e c'e'
   assert.ok(!allSeries().some((x) => x.id === "integW" || x.entityKey === "integration_power"));
   assert.ok(allSeries().some((x) => x.label === "Puffer alto (S3)"));
 });
+
+import { drawsIn, drawSummary, drawsByDay, formatMinutes } from "../src/charts-logic";
+
+test("prelievi: tratti on, calo alla fine, riepilogo e giorni", () => {
+  const day = new Date(2026, 10, 29, 0, 0, 0).getTime();
+  const m = 60000;
+  const st = [
+    { t: day + 7 * 60 * m, s: "off" },
+    { t: day + 8 * 60 * m, s: "on" },
+    { t: day + 8 * 60 * m + 4 * m, s: "off" },
+    { t: day + 20 * 60 * m, s: "on" },
+    { t: day + 20 * 60 * m + 2 * m, s: "unavailable" },
+    { t: day + 23 * 60 * m, s: "on" },
+  ];
+  const drops = [{ t: day + 8 * 60 * m + 4 * m + 1000, v: 8.4 }];
+  const t0 = day + 6 * 60 * m;
+  const t1 = day + 23 * 60 * m + 3 * m;
+  const d = drawsIn(st, t0, t1, drops);
+  assert.equal(d.length, 3);
+  assert.equal(d[0].drop, 8.4);
+  assert.equal(d[1].drop, null);
+  assert.equal(d[2].open, true);
+  const s = drawSummary(d);
+  assert.equal(s.count, 3);
+  assert.equal(Math.round(s.minutes), 9);
+  assert.equal(Math.round(s.longest), 4);
+  const days = drawsByDay(d, t0 - 24 * 60 * m, t1);
+  assert.equal(days.length, 2);
+  assert.equal(days[0].count, 0);
+  assert.equal(days[1].count, 3);
+  assert.equal(formatMinutes(0.5), "30 s");
+  assert.equal(formatMinutes(75), "1 h 15");
+});

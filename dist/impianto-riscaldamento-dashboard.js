@@ -2489,6 +2489,8 @@ var S3 = {
   stationCorr: { id: "stationCorr", entityKey: "irr_station_corrected", label: "Irraggiamento orizzontale (stazione, corretto)", unit: "W/m\xB2", color: "#f59e0b", axis: "l", decimals: 0 },
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m\xB2", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
+  dhwHot: { id: "dhwHot", entityKey: "dhw_hot", label: "Acqua calda verso le utenze (miscelata)", unit: "\xB0C", color: "#ef4444", axis: "l", decimals: 1 },
+  dhwCold: { id: "dhwCold", entityKey: "dhw_cold", label: "Acqua fredda dalla rete", unit: "\xB0C", color: "#3b82f6", axis: "l", decimals: 1 },
   collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 }
 };
 var on = (s4) => ({ ...s4, on: true });
@@ -2508,6 +2510,12 @@ var CHART_GROUPS = [
     id: "puffer",
     title: "Puffer",
     series: [on(S3.boilerTop), on(S3.boilerBottom), on(S3.puffer), on(S3.integIn), on(S3.integOut)]
+  },
+  {
+    id: "acqua",
+    title: "Acqua calda",
+    strip: "draw",
+    series: [on(S3.dhwHot), on(S3.dhwCold), on(S3.puffer), off(S3.boilerTop), off(S3.integOut)]
   },
   {
     id: "irraggiamento",
@@ -2572,6 +2580,46 @@ function normalizeValue(v2, st) {
   if (st.max - st.min < 1e-9) return 0.5;
   return (v2 - st.min) / (st.max - st.min);
 }
+function drawsIn(states, t0, t1, drops = []) {
+  return statusSegments(states, t0, t1).filter((s4) => s4.state === "on").map((s4) => {
+    const open = s4.to >= t1;
+    const d3 = open ? void 0 : drops.find((p3) => p3.t >= s4.to - 3e4 && p3.t <= s4.to + 3e5);
+    return { from: s4.from, to: s4.to, open, drop: d3 ? d3.v : null };
+  });
+}
+function drawSummary(draws) {
+  let minutes = 0;
+  let longest = 0;
+  for (const d3 of draws) {
+    const m2 = (d3.to - d3.from) / 6e4;
+    minutes += m2;
+    if (m2 > longest) longest = m2;
+  }
+  return { count: draws.length, minutes, longest };
+}
+function drawsByDay(draws, t0, t1) {
+  const out = [];
+  const d3 = new Date(t0);
+  d3.setHours(0, 0, 0, 0);
+  while (d3.getTime() <= t1) {
+    const day = d3.getTime();
+    d3.setDate(d3.getDate() + 1);
+    const next = d3.getTime();
+    const mine = draws.filter((x2) => x2.from >= day && x2.from < next);
+    out.push({ day, count: mine.length, minutes: mine.reduce((a3, x2) => a3 + (x2.to - x2.from) / 6e4, 0) });
+  }
+  return out;
+}
+function formatMinutes(m2) {
+  if (m2 < 1) return `${Math.round(m2 * 60)} s`;
+  if (m2 < 60) return `${Math.round(m2)} min`;
+  const h3 = Math.floor(m2 / 60);
+  return `${h3} h ${String(Math.round(m2 - h3 * 60)).padStart(2, "0")}`;
+}
+function formatDay(t3) {
+  const d3 = new Date(t3);
+  return `${DAYS[d3.getDay()]} ${d3.getDate()}`;
+}
 
 // src/charts-dialog.ts
 var TAG5 = "impianto-charts-dialog";
@@ -2595,6 +2643,7 @@ var ImpiantoChartsDialog = class extends i4 {
     this._hidden = /* @__PURE__ */ new Set();
     this._shown = /* @__PURE__ */ new Set();
     this._computed = [];
+    this._draws = [];
     this._t0 = 0;
     this._t1 = 0;
     this._n = 240;
@@ -2682,7 +2731,11 @@ var ImpiantoChartsDialog = class extends i4 {
     const span = range.hours * H_MS;
     const now = Date.now();
     const defs = this._available();
-    const ids = Array.from(new Set(defs.map((d3) => this._entityOf(d3)).concat(this.entities.stove_state)));
+    const draw = this._def.strip === "draw";
+    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop] : [this.entities.stove_state]).filter(
+      (id) => !!id && this.hass.states[id] !== void 0
+    );
+    const ids = Array.from(new Set(defs.map((d3) => this._entityOf(d3)).concat(extra)));
     this._loading = this._computed.length === 0;
     try {
       const cur = await this._history(ids, now - span, now);
@@ -2692,7 +2745,13 @@ var ImpiantoChartsDialog = class extends i4 {
       this._t1 = now;
       this._rawCur = new Map(Object.entries(cur).map(([k2, v2]) => [k2, parseNumeric(v2)]));
       this._rawPrev = new Map(prev ? Object.entries(prev).map(([k2, v2]) => [k2, parseNumeric(v2)]) : []);
-      this._states = parseStates(cur[this.entities.stove_state]);
+      if (draw) {
+        this._states = parseStates(cur[this.entities.dhw_draw]);
+        this._draws = drawsIn(this._states, this._t0, this._t1, parseNumeric(cur[this.entities.dhw_drop]));
+      } else {
+        this._states = parseStates(cur[this.entities.stove_state]);
+        this._draws = [];
+      }
       this._error = "";
       this._recompute();
     } catch (err) {
@@ -2800,7 +2859,9 @@ var ImpiantoChartsDialog = class extends i4 {
     const ticks = timeTicks(this._t0, this._t1, Math.max(3, Math.floor(plotW / 80)));
     const xOfT = (t3) => ml + (t3 - this._t0) / (this._t1 - this._t0) * plotW;
     const showStrip = this._def.id !== "stanze";
-    const segs = showStrip ? statusSegments(this._states, this._t0, this._t1) : [];
+    const drawStrip = this._def.strip === "draw";
+    const segs = !showStrip ? [] : drawStrip ? this._draws.map((d3) => ({ from: d3.from, to: d3.to, state: "prelievo" })) : statusSegments(this._states, this._t0, this._t1);
+    const segColor = (st) => drawStrip ? "#3b82f6" : stoveStateColor(st);
     const hov = this._hover;
     const hx = hov !== null ? xOf(hov) : null;
     const gridAxis = axL ?? axR;
@@ -2830,7 +2891,7 @@ var ImpiantoChartsDialog = class extends i4 {
           ${visible.map((c4) => w`<path class="line" d=${linePath(c4.cur, xOf, yFor(c4))} stroke=${c4.def.color} />`)}
           <!-- stato della caldaia -->
           ${segs.map(
-      (s4) => w`<rect x=${xOfT(s4.from)} y=${yBase + LABELS_H + 2} width=${Math.max(1, xOfT(s4.to) - xOfT(s4.from))} height=${STRIP_H} fill=${stoveStateColor(s4.state)}><title>${s4.state}</title></rect>`
+      (s4) => w`<rect x=${xOfT(s4.from)} y=${yBase + LABELS_H + 2} width=${Math.max(1, xOfT(s4.to) - xOfT(s4.from))} height=${STRIP_H} fill=${segColor(s4.state)}><title>${s4.state}</title></rect>`
     )}
           ${hx !== null ? w`<line class="cursor" x1=${hx} x2=${hx} y1=${MT} y2=${yBase} />
                 ${visible.map((c4) => {
@@ -2840,7 +2901,10 @@ var ImpiantoChartsDialog = class extends i4 {
         </svg>
         ${hov !== null ? this._renderTip(visible, hov, hx) : A}
       </div>
-      ${showStrip ? b2`<div class="strip-legend">
+      ${showStrip && drawStrip ? b2`<div class="strip-legend">
+            <span class="swatch" style="background:#3b82f6"></span>prelievo di acqua calda
+            <small>(fascia sotto il grafico: quando la centralina vede scendere la fredda)</small>
+          </div>` : showStrip ? b2`<div class="strip-legend">
             <span class="swatch" style="background:#ef4444"></span>in lavoro
             <span class="swatch" style="background:#f59e0b"></span>accensione
             <span class="swatch" style="background:#60a5fa"></span>ECO STOP
@@ -2863,7 +2927,7 @@ var ImpiantoChartsDialog = class extends i4 {
             ${c4.prev ? b2`<span class="pv">${formatValue(c4.prev[i5], c4.def)}</span>` : A}
           </div>`
     )}
-        ${st ? b2`<div class="tr"><i style="background:${stoveStateColor(st)}"></i><span class="tn">Caldaia</span><b>${st}</b></div>` : A}
+        ${this._def.strip === "draw" ? st === "on" ? b2`<div class="tr"><i style="background:#3b82f6"></i><span class="tn">Prelievo di acqua calda</span><b>in corso</b></div>` : A : st ? b2`<div class="tr"><i style="background:${stoveStateColor(st)}"></i><span class="tn">Caldaia</span><b>${st}</b></div>` : A}
         ${visible.some((c4) => c4.prev) ? b2`<div class="note">grigio: stesso momento del periodo prima</div>` : A}
       </div>
     `;
@@ -2889,6 +2953,52 @@ var ImpiantoChartsDialog = class extends i4 {
     })}
         </tbody>
       </table>
+    `;
+  }
+  /** Riepilogo dei prelievi di acqua calda nel periodo: totali, per giorno e gli ultimi. */
+  _renderDraws() {
+    if (!this.entities.dhw_draw || this.hass.states[this.entities.dhw_draw] === void 0) return A;
+    const draws = this._draws;
+    const sum = drawSummary(draws);
+    const days = drawsByDay(draws, this._t0, this._t1);
+    const maxMin = Math.max(1, ...days.map((d3) => d3.minutes));
+    const last = draws.slice(-8).reverse();
+    const hhmm2 = (t3) => {
+      const d3 = new Date(t3);
+      return `${String(d3.getHours()).padStart(2, "0")}:${String(d3.getMinutes()).padStart(2, "0")}`;
+    };
+    return b2`
+      <div class="draws">
+        <div class="dtitle">Prelievi di acqua calda nel periodo</div>
+        <div class="dtot">
+          <div><b>${sum.count}</b><span>prelievi</span></div>
+          <div><b>${formatMinutes(sum.minutes)}</b><span>in tutto</span></div>
+          <div><b>${sum.count ? formatMinutes(sum.longest) : "\u2013"}</b><span>il più lungo</span></div>
+        </div>
+        ${days.length > 1 ? b2`<div class="days">
+              ${days.map(
+      (d3) => b2`<div class="day" title="${formatDay(d3.day)}: ${d3.count} prelievi, ${formatMinutes(d3.minutes)}">
+                  <div class="dbar"><i style="height:${Math.round(d3.minutes / maxMin * 100)}%"></i></div>
+                  <b>${d3.count ? formatMinutes(d3.minutes) : "\u2013"}</b>
+                  <span>${formatDay(d3.day)}</span>
+                  <small>${d3.count} prel.</small>
+                </div>`
+    )}
+            </div>` : A}
+        ${last.length ? b2`<table class="dlist">
+              <thead><tr><th>Ultimi prelievi</th><th>Durata</th><th>Calo fredda</th></tr></thead>
+              <tbody>
+                ${last.map(
+      (d3) => b2`<tr>
+                    <td>${formatDay(d3.from)}, ${hhmm2(d3.from)}</td>
+                    <td>${d3.open ? "in corso" : formatMinutes((d3.to - d3.from) / 6e4)}</td>
+                    <td>${d3.drop === null ? "\u2013" : `${d3.drop.toFixed(1).replace(".", ",")} \xB0C`}</td>
+                  </tr>`
+    )}
+              </tbody>
+            </table>` : b2`<div class="empty">Nessun prelievo nel periodo.</div>`}
+        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.</p>
+      </div>
     `;
   }
   render() {
@@ -2931,6 +3041,7 @@ var ImpiantoChartsDialog = class extends i4 {
             ${this._error ? b2`<div class="err">${this._error}</div>` : A}
             <div class="chartarea ${this._loading ? "loading" : ""}">${this._renderChart()} ${this._loading ? b2`<div class="spin">Carico lo storico…</div>` : A}</div>
             ${this._renderTable(visible)}
+            ${this._def.strip === "draw" ? this._renderDraws() : A}
             <p class="hint">Passa il dito o il mouse sul grafico per leggere i valori in ogni momento.</p>
           </div>
         </div>
@@ -3227,6 +3338,73 @@ var ImpiantoChartsDialog = class extends i4 {
     td:first-child {
       white-space: normal;
     }
+    .draws {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+    }
+    .dtitle {
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+    .dtot {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .dtot div {
+      flex: 1 1 90px;
+      background: rgba(59, 130, 246, 0.1);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+    }
+    .dtot b {
+      font-size: 20px;
+      color: #3b82f6;
+    }
+    .dtot span,
+    .day span,
+    .day small {
+      font-size: 12px;
+      color: var(--secondary-text-color, #727272);
+    }
+    .days {
+      display: flex;
+      gap: 6px;
+      align-items: flex-end;
+      margin-bottom: 10px;
+    }
+    .day {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .day b {
+      font-size: 12px;
+    }
+    .dbar {
+      width: 100%;
+      max-width: 44px;
+      height: 70px;
+      display: flex;
+      align-items: flex-end;
+      background: rgba(127, 127, 127, 0.08);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .dbar i {
+      display: block;
+      width: 100%;
+      background: #3b82f6;
+      border-radius: 6px 6px 0 0;
+    }
     .empty,
     .hint {
       color: var(--secondary-text-color, #727272);
@@ -3297,6 +3475,9 @@ __decorateClass([
 __decorateClass([
   r5()
 ], ImpiantoChartsDialog.prototype, "_computed", 2);
+__decorateClass([
+  r5()
+], ImpiantoChartsDialog.prototype, "_draws", 2);
 if (!customElements.get(TAG5)) customElements.define(TAG5, ImpiantoChartsDialog);
 
 // src/rooms-logic.ts
@@ -5446,6 +5627,10 @@ var DEFAULT_ENTITIES = {
   puffer_effective: "sensor.puffer_temperatura_effettiva",
   puffer_left_b: "",
   puffer_left_c: "",
+  dhw_hot: "sensor.locale_caldaia_centralina_caldaia_acs_miscelata",
+  dhw_cold: "sensor.locale_caldaia_centralina_caldaia_acs_fredda",
+  dhw_draw: "binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo",
+  dhw_drop: "sensor.locale_caldaia_centralina_caldaia_acqua_calda_calo_ultimo_prelievo",
   thermo_mode: "sensor.termostato_riscaldamento_modalita",
   heat_call: "binary_sensor.termostato_riscaldamento_sta_scaldando",
   gti_station: "sensor.solare_termico_irraggiamento_sul_piano",
@@ -5484,7 +5669,11 @@ var ENTITY_GROUPS = [
       { key: "coil_integ_in", label: "Pozzetto c lato caldaia (generatore)" },
       { key: "coil_integ_out", label: "Pozzetto b lato caldaia (minima riscaldamento)" },
       { key: "puffer_left_b", label: "Pozzetto b lato riscaldamento (sonda della caldaia)" },
-      { key: "puffer_left_c", label: "Pozzetto c lato riscaldamento (sonda della caldaia)" }
+      { key: "puffer_left_c", label: "Pozzetto c lato riscaldamento (sonda della caldaia)" },
+      { key: "dhw_hot", label: "Acqua calda verso le utenze (tubo, miscelata)" },
+      { key: "dhw_cold", label: "Acqua fredda dalla rete (tubo)" },
+      { key: "dhw_draw", label: "Prelievo di acqua calda in corso" },
+      { key: "dhw_drop", label: "Calo della fredda nell'ultimo prelievo" }
     ]
   },
   {
@@ -9345,7 +9534,7 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.16";
+var VERSION = "0.5.17";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {

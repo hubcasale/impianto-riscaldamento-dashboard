@@ -68,6 +68,11 @@ export interface PlantEntities {
   /** CLESS: pozzetti b e c del lato riscaldamento (sinistra), letti dalla caldaia quando le sue sonde saranno montate */
   puffer_left_b: string;
   puffer_left_c: string;
+  /** acqua calda sanitaria, sonde sui tubi della centralina: calda miscelata verso le utenze, fredda dalla rete, prelievo in corso e calo dell'ultimo prelievo */
+  dhw_hot: string;
+  dhw_cold: string;
+  dhw_draw: string;
+  dhw_drop: string;
   /** il termostato del riscaldamento (modalita', con soglia e attesa del puffer) e il suo "sta scaldando" */
   thermo_mode: string;
   heat_call: string;
@@ -146,6 +151,10 @@ export const DEFAULT_ENTITIES: PlantEntities = {
   puffer_effective: "sensor.puffer_temperatura_effettiva",
   puffer_left_b: "",
   puffer_left_c: "",
+  dhw_hot: "sensor.locale_caldaia_centralina_caldaia_acs_miscelata",
+  dhw_cold: "sensor.locale_caldaia_centralina_caldaia_acs_fredda",
+  dhw_draw: "binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo",
+  dhw_drop: "sensor.locale_caldaia_centralina_caldaia_acqua_calda_calo_ultimo_prelievo",
   thermo_mode: "sensor.termostato_riscaldamento_modalita",
   heat_call: "binary_sensor.termostato_riscaldamento_sta_scaldando",
   gti_station: "sensor.solare_termico_irraggiamento_sul_piano",

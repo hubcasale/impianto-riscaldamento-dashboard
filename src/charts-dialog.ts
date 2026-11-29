@@ -6,7 +6,8 @@ import type { RoomDef } from "./rooms-logic";
 import {
   CHART_GROUPS, RANGES, allSeries, chartGroups, roomEntityOf, roomsGroup, formatMoment, formatValue, linePath, niceAxis, normalizeValue, parseNumeric, parseStates,
   resample, seriesStats, stateAt, statusSegments, stoveStateColor, timeTicks,
-  type Axis, type GroupDef, type Pt, type RawState, type SeriesDef, type Stats,
+  drawsIn, drawSummary, drawsByDay, formatMinutes, formatDay,
+  type Axis, type Draw, type GroupDef, type Pt, type RawState, type SeriesDef, type Stats,
 } from "./charts-logic";
 
 const TAG = "impianto-charts-dialog";
@@ -47,6 +48,7 @@ export class ImpiantoChartsDialog extends LitElement {
   @state() private _hidden = new Set<string>();
   @state() private _shown = new Set<string>();
   @state() private _computed: Computed[] = [];
+  @state() private _draws: Draw[] = [];
   private _t0 = 0;
   private _t1 = 0;
   private _n = 240;
@@ -147,7 +149,11 @@ export class ImpiantoChartsDialog extends LitElement {
     const span = range.hours * H_MS;
     const now = Date.now();
     const defs = this._available();
-    const ids = Array.from(new Set(defs.map((d) => this._entityOf(d) as string).concat(this.entities.stove_state)));
+    const draw = this._def.strip === "draw";
+    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop] : [this.entities.stove_state]).filter(
+      (id) => !!id && this.hass.states[id] !== undefined,
+    );
+    const ids = Array.from(new Set(defs.map((d) => this._entityOf(d) as string).concat(extra)));
     this._loading = this._computed.length === 0;
     try {
       const cur = await this._history(ids, now - span, now);
@@ -157,7 +163,13 @@ export class ImpiantoChartsDialog extends LitElement {
       this._t1 = now;
       this._rawCur = new Map(Object.entries(cur).map(([k, v]) => [k, parseNumeric(v)]));
       this._rawPrev = new Map(prev ? Object.entries(prev).map(([k, v]) => [k, parseNumeric(v)]) : []);
-      this._states = parseStates(cur[this.entities.stove_state]);
+      if (draw) {
+        this._states = parseStates(cur[this.entities.dhw_draw]);
+        this._draws = drawsIn(this._states, this._t0, this._t1, parseNumeric(cur[this.entities.dhw_drop]));
+      } else {
+        this._states = parseStates(cur[this.entities.stove_state]);
+        this._draws = [];
+      }
       this._error = "";
       this._recompute();
     } catch (err) {
@@ -278,7 +290,11 @@ export class ImpiantoChartsDialog extends LitElement {
     const xOfT = (t: number) => ml + ((t - this._t0) / (this._t1 - this._t0)) * plotW;
     // la fascia dello stato della caldaia non serve nel gruppo delle stanze
     const showStrip = this._def.id !== "stanze";
-    const segs = showStrip ? statusSegments(this._states, this._t0, this._t1) : [];
+    const drawStrip = this._def.strip === "draw";
+    const segs = !showStrip ? [] : drawStrip
+      ? this._draws.map((d) => ({ from: d.from, to: d.to, state: "prelievo" }))
+      : statusSegments(this._states, this._t0, this._t1);
+    const segColor = (st: string) => (drawStrip ? "#3b82f6" : stoveStateColor(st));
     const hov = this._hover;
     const hx = hov !== null ? xOf(hov) : null;
     const gridAxis = axL ?? axR;
@@ -317,7 +333,7 @@ export class ImpiantoChartsDialog extends LitElement {
           ${visible.map((c) => svg`<path class="line" d=${linePath(c.cur, xOf, yFor(c))} stroke=${c.def.color} />`)}
           <!-- stato della caldaia -->
           ${segs.map(
-            (s) => svg`<rect x=${xOfT(s.from)} y=${yBase + LABELS_H + 2} width=${Math.max(1, xOfT(s.to) - xOfT(s.from))} height=${STRIP_H} fill=${stoveStateColor(s.state)}><title>${s.state}</title></rect>`,
+            (s) => svg`<rect x=${xOfT(s.from)} y=${yBase + LABELS_H + 2} width=${Math.max(1, xOfT(s.to) - xOfT(s.from))} height=${STRIP_H} fill=${segColor(s.state)}><title>${s.state}</title></rect>`,
           )}
           ${hx !== null
             ? svg`<line class="cursor" x1=${hx} x2=${hx} y1=${MT} y2=${yBase} />
@@ -329,7 +345,12 @@ export class ImpiantoChartsDialog extends LitElement {
         </svg>
         ${hov !== null ? this._renderTip(visible, hov, hx as number) : nothing}
       </div>
-      ${showStrip
+      ${showStrip && drawStrip
+        ? html`<div class="strip-legend">
+            <span class="swatch" style="background:#3b82f6"></span>prelievo di acqua calda
+            <small>(fascia sotto il grafico: quando la centralina vede scendere la fredda)</small>
+          </div>`
+        : showStrip
         ? html`<div class="strip-legend">
             <span class="swatch" style="background:#ef4444"></span>in lavoro
             <span class="swatch" style="background:#f59e0b"></span>accensione
@@ -355,7 +376,9 @@ export class ImpiantoChartsDialog extends LitElement {
             ${c.prev ? html`<span class="pv">${formatValue(c.prev[i], c.def)}</span>` : nothing}
           </div>`,
         )}
-        ${st ? html`<div class="tr"><i style="background:${stoveStateColor(st)}"></i><span class="tn">Caldaia</span><b>${st}</b></div>` : nothing}
+        ${this._def.strip === "draw"
+          ? st === "on" ? html`<div class="tr"><i style="background:#3b82f6"></i><span class="tn">Prelievo di acqua calda</span><b>in corso</b></div>` : nothing
+          : st ? html`<div class="tr"><i style="background:${stoveStateColor(st)}"></i><span class="tn">Caldaia</span><b>${st}</b></div>` : nothing}
         ${visible.some((c) => c.prev) ? html`<div class="note">grigio: stesso momento del periodo prima</div>` : nothing}
       </div>
     `;
@@ -382,6 +405,54 @@ export class ImpiantoChartsDialog extends LitElement {
           })}
         </tbody>
       </table>
+    `;
+  }
+
+  /** Riepilogo dei prelievi di acqua calda nel periodo: totali, per giorno e gli ultimi. */
+  private _renderDraws() {
+    if (!this.entities.dhw_draw || this.hass.states[this.entities.dhw_draw] === undefined) return nothing;
+    const draws = this._draws;
+    const sum = drawSummary(draws);
+    const days = drawsByDay(draws, this._t0, this._t1);
+    const maxMin = Math.max(1, ...days.map((d) => d.minutes));
+    const last = draws.slice(-8).reverse();
+    const hhmm = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+    return html`
+      <div class="draws">
+        <div class="dtitle">Prelievi di acqua calda nel periodo</div>
+        <div class="dtot">
+          <div><b>${sum.count}</b><span>prelievi</span></div>
+          <div><b>${formatMinutes(sum.minutes)}</b><span>in tutto</span></div>
+          <div><b>${sum.count ? formatMinutes(sum.longest) : "–"}</b><span>il più lungo</span></div>
+        </div>
+        ${days.length > 1
+          ? html`<div class="days">
+              ${days.map(
+                (d) => html`<div class="day" title="${formatDay(d.day)}: ${d.count} prelievi, ${formatMinutes(d.minutes)}">
+                  <div class="dbar"><i style="height:${Math.round((d.minutes / maxMin) * 100)}%"></i></div>
+                  <b>${d.count ? formatMinutes(d.minutes) : "–"}</b>
+                  <span>${formatDay(d.day)}</span>
+                  <small>${d.count} prel.</small>
+                </div>`,
+              )}
+            </div>`
+          : nothing}
+        ${last.length
+          ? html`<table class="dlist">
+              <thead><tr><th>Ultimi prelievi</th><th>Durata</th><th>Calo fredda</th></tr></thead>
+              <tbody>
+                ${last.map(
+                  (d) => html`<tr>
+                    <td>${formatDay(d.from)}, ${hhmm(d.from)}</td>
+                    <td>${d.open ? "in corso" : formatMinutes((d.to - d.from) / 60000)}</td>
+                    <td>${d.drop === null ? "–" : `${d.drop.toFixed(1).replace(".", ",")} °C`}</td>
+                  </tr>`,
+                )}
+              </tbody>
+            </table>`
+          : html`<div class="empty">Nessun prelievo nel periodo.</div>`}
+        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.</p>
+      </div>
     `;
   }
 
@@ -425,6 +496,7 @@ export class ImpiantoChartsDialog extends LitElement {
             ${this._error ? html`<div class="err">${this._error}</div>` : nothing}
             <div class="chartarea ${this._loading ? "loading" : ""}">${this._renderChart()} ${this._loading ? html`<div class="spin">Carico lo storico…</div>` : nothing}</div>
             ${this._renderTable(visible)}
+            ${this._def.strip === "draw" ? this._renderDraws() : nothing}
             <p class="hint">Passa il dito o il mouse sul grafico per leggere i valori in ogni momento.</p>
           </div>
         </div>
@@ -720,6 +792,73 @@ export class ImpiantoChartsDialog extends LitElement {
     }
     td:first-child {
       white-space: normal;
+    }
+    .draws {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px solid var(--divider-color, rgba(127, 127, 127, 0.3));
+    }
+    .dtitle {
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 8px;
+    }
+    .dtot {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .dtot div {
+      flex: 1 1 90px;
+      background: rgba(59, 130, 246, 0.1);
+      border-radius: 10px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+    }
+    .dtot b {
+      font-size: 20px;
+      color: #3b82f6;
+    }
+    .dtot span,
+    .day span,
+    .day small {
+      font-size: 12px;
+      color: var(--secondary-text-color, #727272);
+    }
+    .days {
+      display: flex;
+      gap: 6px;
+      align-items: flex-end;
+      margin-bottom: 10px;
+    }
+    .day {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+    }
+    .day b {
+      font-size: 12px;
+    }
+    .dbar {
+      width: 100%;
+      max-width: 44px;
+      height: 70px;
+      display: flex;
+      align-items: flex-end;
+      background: rgba(127, 127, 127, 0.08);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .dbar i {
+      display: block;
+      width: 100%;
+      background: #3b82f6;
+      border-radius: 6px 6px 0 0;
     }
     .empty,
     .hint {

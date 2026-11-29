@@ -68,3 +68,72 @@ template:
           {% elif gg_mese >= 3 and mese / gg_mese >= 0.5 %}{% set al_giorno = mese / gg_mese %}
           {% else %}{% set al_giorno = 6 %}{% endif %}
           {{ (states('sensor.caldaia_pellet_serbatoio') | float(0) / al_giorno) | round(1) }}
+
+# ------------------------------------------------------------------------------------------------------------------------------
+# Inserimento dal display della centralina del locale caldaia (dal 29/11/2026).
+# La pagina «Pellet» del display manda alla centralina i sacchi versati o la quota misurata; la centralina li gira a Home
+# Assistant con l'evento esphome.centralina_pellet (tipo: sacchi | quota, valore). Gli script fanno gli stessi conti della
+# scheda: sacchi -> chili di adesso + sacchi x peso del sacco (al massimo 120); quota -> chili dalla geometria del serbatoio
+# (tabella calcolata da src/hopper-logic.ts, un valore per ogni cm dalla sommita', 0-94). Il totale di riferimento diventa il
+# totale stimato di adesso, cosi' il conteggio riparte da li'.
+script:
+  caldaia_pellet_aggiungi_sacchi:
+    alias: Pellet - aggiungi sacchi versati
+    icon: mdi:sack
+    mode: queued
+    fields:
+      sacchi:
+        name: Sacchi
+        description: Sacchi versati (anche mezzi, per esempio 1.5)
+        selector: {number: {min: 0.5, max: 8, step: 0.5}}
+    sequence:
+      - variables:
+          adesso: "{{ states('sensor.caldaia_pellet_serbatoio') | float(0) }}"
+          kg: "{{ ([adesso + (sacchi | float(0)) * states('input_number.caldaia_pellet_sacco_kg') | float(15), 120] | min) | round(1) }}"
+      - action: input_number.set_value
+        target: {entity_id: input_number.caldaia_pellet_kg_riferimento}
+        data: {value: "{{ kg }}"}
+      - action: input_number.set_value
+        target: {entity_id: input_number.caldaia_pellet_totale_riferimento}
+        data: {value: "{{ states('sensor.caldaia_pellet_stimato_totale') | float(0) | round(2) }}"}
+
+  caldaia_pellet_quota_misurata:
+    alias: Pellet - quota misurata dalla sommita'
+    icon: mdi:ruler
+    mode: queued
+    fields:
+      cm:
+        name: Quota (cm dalla sommita')
+        selector: {number: {min: 0, max: 94, step: 0.5, unit_of_measurement: cm}}
+    sequence:
+      - variables:
+          tabella: [120, 118, 116, 114, 112, 110, 108, 106, 104, 102, 100, 98, 96, 94, 92, 90, 88, 86, 84, 82, 80, 78, 76, 74, 72, 70, 68, 66, 64, 62.1, 60.1, 58.2, 56.3, 54.4, 52.5, 50.7, 48.9, 47.1, 45.4, 43.6, 41.9, 40.3, 38.6, 37, 35.4, 33.8, 32.3, 30.8, 29.3, 27.8, 26.3, 24.9, 23.5, 22.2, 20.8, 19.5, 18.2, 17, 15.7, 14.5, 13.4, 12.2, 11.1, 10, 8.9, 7.8, 6.8, 5.8, 4.8, 3.9, 3, 2.1, 1.2, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+          kg: >
+            {% set q = [[cm | float(0), 0] | max, 94] | min %}
+            {% set i = q | int %}
+            {% set j = [i + 1, 94] | min %}
+            {{ (tabella[i] + (tabella[j] - tabella[i]) * (q - i)) | round(1) }}
+      - action: input_number.set_value
+        target: {entity_id: input_number.caldaia_pellet_kg_riferimento}
+        data: {value: "{{ kg }}"}
+      - action: input_number.set_value
+        target: {entity_id: input_number.caldaia_pellet_totale_riferimento}
+        data: {value: "{{ states('sensor.caldaia_pellet_stimato_totale') | float(0) | round(2) }}"}
+
+automation:
+  - id: caldaia_pellet_dal_display
+    alias: Pellet - dati dal display della centralina
+    mode: queued
+    triggers:
+      - trigger: event
+        event_type: esphome.centralina_pellet
+    actions:
+      - choose:
+          - conditions: "{{ trigger.event.data.tipo == 'sacchi' and trigger.event.data.valore | float(0) > 0 }}"
+            sequence:
+              - action: script.caldaia_pellet_aggiungi_sacchi
+                data: {sacchi: "{{ trigger.event.data.valore | float(0) }}"}
+          - conditions: "{{ trigger.event.data.tipo == 'quota' }}"
+            sequence:
+              - action: script.caldaia_pellet_quota_misurata
+                data: {cm: "{{ trigger.event.data.valore | float(0) }}"}

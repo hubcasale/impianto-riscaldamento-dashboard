@@ -107,6 +107,8 @@ bool NobisBle::avvia_comando(const std::string &pl) {
     return false;
   }
   ESP_LOGI(TAG, "Comando da Home Assistant: %.120s", pl.c_str());
+  // solo una scrittura cambia i registri: dopo una semplice lettura non serve rileggerli tutti
+  this->esterno_scrittura_ = pl.find("RequestWriting") != std::string::npos;
   this->esterno_finito_ = false;
   this->esterno_risposta_.clear();
   this->passo_ = Passo::ESTERNO;
@@ -295,8 +297,9 @@ void NobisBle::risposta_completa_() {
     this->passo_ = Passo::FERMO;
     this->errori_di_fila_ = 0;
     ESP_LOGI(TAG, "Risposta del comando inoltrata (%u byte)", (unsigned) testo.size());
-    // dopo un comando (di solito una scrittura) i registri si rileggono subito
-    this->set_timeout("dopo_comando", 1500, [this]() { this->update(); });
+    // dopo una scrittura i registri si rileggono subito (Home Assistant aspetta la lettura nuova)
+    if (this->esterno_scrittura_)
+      this->set_timeout("dopo_comando", 1500, [this]() { this->update(); });
     return;
   }
 
