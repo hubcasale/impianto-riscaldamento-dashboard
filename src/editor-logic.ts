@@ -10,7 +10,6 @@ export type EditorConfig = { type: string } & Record<string, unknown>;
 export interface GeneralValues {
   title: string;
   layout: "classic" | "split";
-  boiler: "full" | "short";
   /** colore proprio della scheda: nome della tavolozza di Home Assistant o colore CSS; vuoto = aspetto del tema */
   color: string;
   show_boiler: boolean;
@@ -52,7 +51,6 @@ export function generalValues(config: EditorConfig): GeneralValues {
   return {
     title: typeof config.title === "string" ? config.title : "",
     layout: config.layout === "split" ? "split" : "classic",
-    boiler: config.boiler === "short" ? "short" : "full",
     color: typeof config.color === "string" && config.color !== "none" ? config.color : "",
     show_boiler: inShow("boiler"),
     show_caldaia: inShow("caldaia"),
@@ -84,8 +82,6 @@ export function applyGeneral(config: EditorConfig, v: GeneralValues): EditorConf
   else delete next.title;
   if (v.layout === "split") next.layout = "split";
   else delete next.layout;
-  if (v.boiler === "short") next.boiler = "short";
-  else delete next.boiler;
   const color = v.color.trim();
   if (color && color !== "none") next.color = color;
   else delete next.color;

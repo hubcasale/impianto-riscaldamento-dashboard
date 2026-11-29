@@ -21,7 +21,7 @@ Le schede usano i colori del tema di Home Assistant (chiaro e scuro) e si adatta
 
 ## Il disegno dell'accumulo
 
-Serve il modo CLESS acceso (`input_boolean.impianto_modo_cless`, pacchetto `ha-packages/impianto_cless.yaml`).
+Il modello dell'accumulo (510 L, zona alta circa il 45 %) e l'avviso di caldaia spenta stanno in `ha-packages/impianto_cless.yaml`.
 
 - **A sinistra**, dall'alto: *Alto (S3)* e *Acqua calda (a)* (la sonda S. BOILER della caldaia, con le docce stimate), ciascuno con il richiamo al suo punto dell'accumulo; *b* e *c* del **lato riscaldamento** (`puffer_left_b`, `puffer_left_c`: le sonde della caldaia nei pozzetti di sinistra, con il trattino finché non ci sono); i termosifoni con la pompa; il riquadro **Minima (b)** con la soglia «parte sopra 40 °C» (arancione quando il riscaldamento aspetta che l'accumulo si scaldi); *Basso (S2)*.
 - **A destra**, dall'alto: i pulsanti **Stato** e **Grafici**; le potenze **Solare** e **Riscaldamento** in kW (`solar_power`, `heating_power`); *b* e *c* del **lato caldaia**; i tubi della caldaia con il flusso quando la sua pompa gira; il pannello solare con la temperatura del collettore, la massima prevista e quella raggiunta oggi.
@@ -149,10 +149,9 @@ In `ha-packages/`, da copiare in `/config/packages/`:
 | `boiler_solare.yaml` | temperature alta e bassa dell'accumulo, energia, docce disponibili |
 | `puffer_effettiva.yaml` | `sensor.puffer_temperatura_effettiva`: S. BOILER della caldaia, con riserva dal regolatore solare senza Internet |
 | `caldaia_accumulo.yaml` | gestione delle ripartenze dall'accumulo |
-| `caldaia_contatori.yaml` | accensioni, STAND BY e ore in lavoro di oggi; richiesta di riscaldamento |
+| `caldaia_contatori.yaml` | accensioni, STAND BY e ore in lavoro di oggi; richiesta di riscaldamento; programma settimanale attivo adesso |
 | `caldaia_assenza.yaml` | spegnimento con nessuno in casa |
 | `caldaia_pellet.yaml`, `caldaia_pellet_serbatoio.yaml` | consumo di pellet stimato e pellet nel serbatoio |
-| `caldaia_accensione_rapida.yaml`, `caldaia_tempo_acqua.yaml` | accensione della caldaia spenta per l'acqua calda (usata dal comando vocale di Assist) |
 | `pompa_solare.yaml` | pompa del collettore accesa o ferma e ore di oggi, dal regolatore solare |
 | `solare_termico.yaml`, `solare_pannello.yaml`, `solare_open_meteo.yaml`, `solare_orizzonte.yaml`, `solare_allsky.yaml`, `solare_allsky_allarme.yaml` | potenza solare, pannello, previsioni, orizzonte e cielo |
 

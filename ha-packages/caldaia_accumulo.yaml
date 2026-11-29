@@ -11,8 +11,8 @@
 #     (Una Polygon spenta non riparte da sola.)
 #
 # Cosa NON tocca:
-#   - le partenze da OFF (accensione a mano, dall'app o con il pulsante di accensione rapida): sono volute;
-#   - con un'accensione rapida in corso (input_boolean.caldaia_boost_attivo) o con un allarme della caldaia;
+#   - le partenze da OFF (accensione a mano, dall'app o da Assist): sono volute;
+#   - con un allarme della caldaia;
 #   - la richiesta di riscaldamento non blocca l'annullamento: i radiatori prendono calore dall'accumulo (S. BOILER caldo), non
 #     dalla caldaia; conta solo per riaccenderla quando l'accumulo scende (binary_sensor.caldaia_richiesta_riscaldamento).
 # La caldaia si spegne comunque da sola in ECO STOP quando l'acqua arriva al target (+ qualche grado): qui si decide solo quando
@@ -77,9 +77,6 @@ automation:
       - condition: state
         entity_id: input_boolean.caldaia_accumulo_attivo
         state: "on"
-      - condition: state
-        entity_id: input_boolean.caldaia_boost_attivo
-        state: "off"
       # i radiatori prendono calore dall'accumulo, non dalla caldaia: con S. BOILER alto la richiesta del termostato non
       # serve a far partire la caldaia (la riaccensione, sotto soglia, la considera)
       # con un allarme la caldaia non si tocca

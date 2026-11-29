@@ -11,7 +11,7 @@ export interface SummaryLine {
   tone: SummaryTone;
 }
 
-/** Di quanto il puffer deve scendere sotto il Set boiler perché la Polygon riparta da ECO STOP (ricavato dallo storico). */
+/** Di quanto la sonda S. BOILER (il «puffer» della caldaia) deve scendere sotto il Set boiler perché la Polygon riparta da ECO STOP (ricavato dallo storico). */
 export const RESTART_BELOW_SETPOINT = 4;
 
 export interface SummaryInput {
@@ -25,20 +25,10 @@ export interface SummaryInput {
   puffer: number | null;
   /** il puffer non viene dalla caldaia ma dalla stima con la sonda */
   pufferEstimated: boolean;
-  boilerTop: number | null;
   collector: number | null;
-  integrationPump: "running" | "blocked" | "idle";
-  /** modo CLESS: accumulo al posto del boiler solare, senza puffer ne' pompa di integrazione */
-  cless?: boolean;
   collectorPumpOn: boolean | null;
-  /** minuti stimati per avere l'acqua calda (0 = già calda) */
-  etaMinutes: number | null;
   cronoOn: boolean | null;
   programActive: boolean | null;
-  /** la salvaguardia ha annullato una partenza inutile */
-  guardFlag: boolean | null;
-  /** accensione rapida con il pulsante in corso */
-  boostActive: boolean;
   /** nessuno in casa (iCloud3 + Wi-Fi) */
   nobodyHome: boolean | null;
   nobodyHomeMinutes: number | null;
@@ -79,7 +69,7 @@ function stoveLine(i: SummaryInput): SummaryLine {
   if (raw === "ECO STOP") {
     const dove =
       i.setBoiler !== null
-        ? ` Riparte quando ${i.cless ? "la sonda S. BOILER dell'accumulo" : "il puffer"} scende a circa ${fmt(i.setBoiler - RESTART_BELOW_SETPOINT)} °C${
+        ? ` Riparte quando la sonda S. BOILER dell'accumulo scende a circa ${fmt(i.setBoiler - RESTART_BELOW_SETPOINT)} °C${
             i.puffer !== null ? ` (ora ${fmt(i.puffer)} °C)` : ""
           }.`
         : "";
@@ -106,13 +96,8 @@ function whyOffLine(i: SummaryInput): SummaryLine | null {
   const raw = (i.stoveState ?? "").trim().toUpperCase();
   if (!OFF_STATES.includes(raw) || raw === "UNAVAILABLE" || raw === "UNKNOWN" || raw === "") return null;
   if (i.awayFlag) return { icon: "mdi:home-off", text: "È spenta perché nessuno era in casa: riparte al rientro se c'è un programma attivo.", tone: "info" };
-  if (i.guardFlag)
-    return { icon: "mdi:shield-check", text: "Ho annullato una partenza inutile: il boiler aveva già abbastanza docce e il termostato non chiedeva calore.", tone: "info" };
-  if (i.boostActive) return null;
-  if (i.cless && i.cronoOn === false)
-    return { icon: "mdi:fire-alert", text: "Caldaia spenta: con il CLESS dovrebbe restare sempre accesa per produrre l'acqua calda.", tone: "warn" };
   if (i.cronoOn === false)
-    return { icon: "mdi:palm-tree", text: "Cronotermostato disattivato (vacanza): non parte da sola.", tone: "info" };
+    return { icon: "mdi:fire-alert", text: "Caldaia spenta: con il CLESS dovrebbe restare sempre accesa per produrre l'acqua calda.", tone: "warn" };
   if (i.cronoOn && i.programActive === false)
     return { icon: "mdi:calendar-clock", text: "Fuori dalle fasce del cronotermostato: riparte al prossimo programma.", tone: "info" };
   if (i.cronoOn && i.programActive)
@@ -120,22 +105,11 @@ function whyOffLine(i: SummaryInput): SummaryLine | null {
   return null;
 }
 
-function pumpLine(i: SummaryInput): SummaryLine | null {
-  if (i.cless) return null;
-  const p = i.puffer !== null ? `${fmt(i.puffer)} °C` : "–";
-  const b = i.boilerTop !== null ? `${fmt(i.boilerTop)} °C` : "–";
-  if (i.integrationPump === "running")
-    return { icon: "mdi:pump", text: `Pompa di integrazione accesa: porta il calore del puffer (${p}) al boiler (${b}).`, tone: "ok" };
-  if (i.integrationPump === "blocked")
-    return { icon: "mdi:pump-off", text: `Pompa di integrazione ferma: il puffer (${p}) non è abbastanza più caldo del boiler (${b}).`, tone: "info" };
-  return null;
-}
-
 function solarLine(i: SummaryInput): SummaryLine | null {
   if (i.collectorPumpOn === true)
     return {
       icon: "mdi:solar-power",
-      text: `Il solare sta scaldando ${i.cless ? "l'accumulo" : "il boiler"}${i.collector !== null ? ` (collettore a ${fmt(i.collector)} °C)` : ""}.`,
+      text: `Il solare sta scaldando l'accumulo${i.collector !== null ? ` (collettore a ${fmt(i.collector)} °C)` : ""}.`,
       tone: "ok",
     };
   if (i.collectorPumpOn === false && i.collector !== null)
@@ -182,7 +156,7 @@ function awayLine(i: SummaryInput): SummaryLine | null {
   return { icon: "mdi:home-off", text: `Nessuno in casa${da}.`, tone: "info" };
 }
 
-/** Le righe del riquadro, dalla più importante: avvisi, caldaia, perché, pompe, solare, presenza, acqua calda. */
+/** Le righe del riquadro, dalla più importante: avvisi, caldaia, perché, solare, sole, presenza. */
 export function summarize(i: SummaryInput): SummaryLine[] {
   const lines: SummaryLine[] = [];
   const alarm = (i.alarm ?? "").trim();
@@ -191,14 +165,7 @@ export function summarize(i: SummaryInput): SummaryLine[] {
   else if (i.pelletReserve) lines.push({ icon: "mdi:grain", text: "Il pellet sta per finire.", tone: "warn" });
 
   lines.push(stoveLine(i));
-  for (const l of [whyOffLine(i), pumpLine(i), solarLine(i), sunLine(i), awayLine(i)]) if (l) lines.push(l);
+  for (const l of [whyOffLine(i), solarLine(i), sunLine(i), awayLine(i)]) if (l) lines.push(l);
 
-  if (i.etaMinutes !== null) {
-    lines.push(
-      i.etaMinutes > 0
-        ? { icon: "mdi:water-boiler", text: `L'acqua calda sarà pronta tra circa ${fmt(i.etaMinutes)} min.`, tone: "info" }
-        : { icon: "mdi:water-boiler", text: "L'acqua calda è già a temperatura d'uso.", tone: "ok" },
-    );
-  }
   return lines;
 }

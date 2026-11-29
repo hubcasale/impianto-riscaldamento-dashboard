@@ -3,7 +3,8 @@
 # Contatori del giorno dallo stato di sensor.casale_stato (START = accensione, STAND BY = spegnimento forzato, WORK = in
 # lavoro): li mostra la sezione caldaia della scheda dell'impianto.
 # binary_sensor.caldaia_richiesta_riscaldamento: il termostato chiama calore (lo usano la gestione dall'accumulo e lo
-# spegnimento per assenza).
+# spegnimento per assenza). binary_sensor.caldaia_programma_attivo_ora: un programma settimanale della caldaia e' attivo
+# adesso (lo usa lo spegnimento per assenza, al rientro).
 #
 # Dal 29/11/2026 questo file sostituisce caldaia_suggerimento.yaml: il suggerimento di accendere la caldaia per l'acqua
 # calda (pompa di integrazione, boiler solare stimato) non serve piu' col CLESS.
@@ -48,3 +49,35 @@ template:
         unique_id: caldaia_richiesta_riscaldamento
         icon: mdi:radiator
         state: "{{ state_attr('climate.termostato', 'hvac_action') == 'heating' }}"
+
+      - name: Caldaia programma attivo ora
+        unique_id: caldaia_programma_attivo_ora
+        icon: mdi:calendar-clock
+        state: >
+          {% if not is_state('switch.casale_cronotermostato_settimanale', 'on') %}
+            false
+          {% else %}
+            {% set giorni = ['lunedi','martedi','mercoledi','giovedi','venerdi','sabato','domenica'] %}
+            {% set oggi = giorni[now().weekday()] %}
+            {% set ieri = giorni[(now().weekday() + 6) % 7] %}
+            {% set t = now().hour * 60 + now().minute %}
+            {% set ns = namespace(att=false) %}
+            {% for p in [1, 2, 3, 4] %}
+              {% set a = states('time.casale_crono_p' ~ p ~ '_accensione') %}
+              {% set b = states('time.casale_crono_p' ~ p ~ '_spegnimento') %}
+              {% if a[2:3] == ':' and b[2:3] == ':' %}
+                {% set on = a[0:2] | int(0) * 60 + a[3:5] | int(0) %}
+                {% set off = b[0:2] | int(0) * 60 + b[3:5] | int(0) %}
+                {% if on != off %}
+                  {% if is_state('switch.casale_crono_p' ~ p ~ '_' ~ oggi, 'on') %}
+                    {% set fine = 1440 if (off == 0 or off < on) else off %}
+                    {% if on <= t < fine %}{% set ns.att = true %}{% endif %}
+                  {% endif %}
+                  {% if is_state('switch.casale_crono_p' ~ p ~ '_' ~ ieri, 'on') and 0 < off < on and t < off %}
+                    {% set ns.att = true %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.att }}
+          {% endif %}

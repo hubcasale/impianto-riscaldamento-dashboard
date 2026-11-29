@@ -6,7 +6,7 @@
 # non si considera nessuno fuori: nel dubbio la caldaia resta com'e'.
 #
 # Dopo l'assenza prolungata (minuti regolabili) la Polygon accesa viene fermata con il normale arresto. Non interviene:
-# - se un termostato chiede riscaldamento, se e' attiva la modalita' ospiti o un'accensione rapida con il pulsante;
+# - se un termostato chiede riscaldamento o se e' attiva la modalita' ospiti;
 # - se fuori fa piu' freddo della soglia (rischio gelo), se la caldaia e' gia' spenta o in allarme.
 # Al rientro (iCloud3 o Wi-Fi) la caldaia si riaccende solo se un programma del cronotermostato e' attivo in quel momento;
 # altrimenti resta spenta e riparte al prossimo programma. Arriva una notifica ad ogni intervento.
@@ -87,9 +87,6 @@ automation:
         state: "on"
       - condition: state
         entity_id: input_boolean.caldaia_assenza_ospiti
-        state: "off"
-      - condition: state
-        entity_id: input_boolean.caldaia_boost_attivo
         state: "off"
       - condition: state
         entity_id: binary_sensor.caldaia_richiesta_riscaldamento

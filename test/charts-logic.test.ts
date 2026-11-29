@@ -143,21 +143,17 @@ test("gruppo allsky: irraggiamento orizzontale a sinistra e copertura a destra",
   assert.ok(g.series.filter((s) => s.on).length >= 2);
 });
 
-test("col CLESS le sonde dell'accumulo hanno tutte l'etichetta «Puffer …» e c'e' il gruppo Puffer", () => {
-  const g = chartGroups(true);
+test("le sonde dell'accumulo CLESS hanno tutte l'etichetta «Puffer …» e c'e' il gruppo Puffer (niente pompa di integrazione)", () => {
+  const g = chartGroups();
+  assert.equal(g, CHART_GROUPS);
   assert.ok(!g.some((x) => x.id === "integrazione"));
   const puffer = g.find((x) => x.id === "puffer");
   assert.deepEqual(
     puffer?.series.map((x) => x.label),
     ["Puffer alto (S3)", "Puffer basso (S2)", "Puffer S. BOILER (caldaia)", "Puffer generatore (c)", "Puffer minima riscaldamento (b)"],
   );
-  const labels = g.flatMap((x) => x.series.map((y) => y.label));
-  assert.ok(!labels.some((l) => /Boiler|50 L|pozzetto/.test(l)));
-  assert.ok(!allSeries(true).some((x) => x.id === "integW"));
-  assert.ok(allSeries(true).some((x) => x.label === "Puffer alto (S3)"));
-});
-
-test("senza CLESS i gruppi restano quelli di prima", () => {
-  assert.equal(chartGroups(false), CHART_GROUPS);
-  assert.ok(allSeries(false).some((x) => x.label === "Boiler alto (S3)"));
+  const labels = [...g.flatMap((x) => x.series.map((y) => y.label)), ...allSeries().map((x) => x.label)];
+  assert.ok(!labels.some((l) => /Boiler|50 L|pozzetto|ntegrazione|Elios/.test(l)));
+  assert.ok(!allSeries().some((x) => x.id === "integW" || x.entityKey === "integration_power"));
+  assert.ok(allSeries().some((x) => x.label === "Puffer alto (S3)"));
 });

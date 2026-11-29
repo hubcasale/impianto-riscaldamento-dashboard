@@ -37,9 +37,8 @@ const TAG = "impianto-overview-card-editor";
 const LABELS: Record<string, string> = {
   title: "Titolo",
   layout: "Disposizione",
-  boiler: "Disegno del boiler",
   color: "Colore della scheda",
-  show_boiler: "Boiler solare / puffer",
+  show_boiler: "Accumulo CLESS",
   show_caldaia: "Caldaia a pellet",
   show_stufa: "Stufa a pellet",
   show_termostato: "Termostato ambiente",
@@ -60,8 +59,7 @@ const LABELS: Record<string, string> = {
   target_entity: "Termostato di riferimento",
 };
 const HELP: Record<string, string> = {
-  layout: "Affiancata: boiler, caldaia e stufa in colonne, termostato e stanze sotto a tutta larghezza.",
-  boiler: "Il boiler corto si usa solo con la disposizione affiancata.",
+  layout: "Affiancata: accumulo, caldaia e stufa in colonne, termostato e stanze sotto a tutta larghezza.",
   color: "Tinge lo sfondo e il bordo della scheda, come un blocco colorato della plancia; i pannelli interni restano come sono. Nessuno lascia l'aspetto del tema.",
   show_stufa: "Serve l'integrazione «Impianto di riscaldamento» con la stufa configurata.",
   btn_settings: "Le preferenze di funzionamento (set boiler, stagione, soglie, assenza) restano lì.",
@@ -73,9 +71,8 @@ const GENERAL_SCHEMA: FormSchema[] = [
   { name: "title", selector: { text: {} } },
   {
     name: "layout",
-    selector: { select: { mode: "dropdown", options: [{ value: "classic", label: "Classica: boiler a sinistra, il resto a destra" }, { value: "split", label: "Affiancata: colonne, termostato e stanze sotto" }] } },
+    selector: { select: { mode: "dropdown", options: [{ value: "classic", label: "Classica: accumulo a sinistra, il resto a destra" }, { value: "split", label: "Affiancata: colonne, termostato e stanze sotto" }] } },
   },
-  { name: "boiler", selector: { select: { mode: "dropdown", options: [{ value: "full", label: "Intero" }, { value: "short", label: "Corto" }] } } },
   { name: "color", selector: { ui_color: { include_none: true } } },
   {
     name: "cosa",

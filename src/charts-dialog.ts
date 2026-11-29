@@ -16,7 +16,7 @@ const PLOT_H = 210;
 const MT = 10;
 const LABELS_H = 22;
 const STRIP_H = 12;
-const libero = (cless: boolean): GroupDef => ({ id: "libero", title: "Confronto libero", normalized: true, series: allSeries(cless) });
+const libero = (): GroupDef => ({ id: "libero", title: "Confronto libero", normalized: true, series: allSeries() });
 
 interface Computed {
   def: SeriesDef;
@@ -100,15 +100,9 @@ export class ImpiantoChartsDialog extends LitElement {
     return groups.find((g) => g.id === this._group) ?? groups[0];
   }
 
-  /** col modo CLESS acceso i nomi delle sonde dell'accumulo sono quelli del puffer */
-  private _cless(): boolean {
-    return this.hass?.states[this.entities?.cless_mode]?.state === "on";
-  }
-
   private _groups(): GroupDef[] {
-    const c = this._cless();
     const stanze = this.rooms?.length ? [roomsGroup(this.rooms, this.focusRoom)] : [];
-    return [...chartGroups(c), ...stanze, libero(c)];
+    return [...chartGroups(), ...stanze, libero()];
   }
 
   private _entityOf(def: SeriesDef): string | undefined {

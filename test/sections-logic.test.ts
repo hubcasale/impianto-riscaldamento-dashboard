@@ -27,5 +27,5 @@ test("sezioni: l'ultima sezione visibile non si spegne", () => {
 test("sezioni: riepilogo a parole", () => {
   assert.equal(sectionsSummary(defaultSections()), "Tutte le sezioni");
   assert.equal(sectionsSummary(defaultSections(["caldaia"])), "Solo caldaia a pellet (polygon)");
-  assert.equal(sectionsSummary(defaultSections(["boiler", "termostato"])), "boiler solare, termostato ambiente");
+  assert.equal(sectionsSummary(defaultSections(["boiler", "termostato"])), "accumulo, termostato ambiente");
 });

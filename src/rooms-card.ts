@@ -78,7 +78,7 @@ export class ImpiantoRoomsCard extends LitElement {
     if (this._dialog) return;
     const d = document.createElement("impianto-charts-dialog") as ImpiantoChartsDialog;
     d.hass = this.hass;
-    d.entities = { stove_state: this._config.stove_state ?? "sensor.casale_stato", cless_mode: "input_boolean.impianto_modo_cless" } as unknown as PlantEntities;
+    d.entities = { stove_state: this._config.stove_state ?? "sensor.casale_stato" } as unknown as PlantEntities;
     d.rooms = this._rooms;
     d.focusRoom = roomId;
     d.addEventListener("closed", () => {

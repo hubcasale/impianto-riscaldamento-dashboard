@@ -1,4 +1,4 @@
-// Quali parti della scheda panoramica mostrare: boiler, caldaia, stufa a pellet, termostato.
+// Quali parti della scheda panoramica mostrare: accumulo (chiave «boiler»), caldaia, stufa a pellet, termostato.
 // Logica pura (nessuna dipendenza da Lit o da Home Assistant), si prova con node:test.
 
 export type SectionKey = "boiler" | "caldaia" | "stufa" | "termostato";
@@ -6,7 +6,7 @@ export type SectionKey = "boiler" | "caldaia" | "stufa" | "termostato";
 export const SECTION_KEYS: SectionKey[] = ["boiler", "caldaia", "stufa", "termostato"];
 
 export const SECTION_INFO: Record<SectionKey, { label: string; hint: string; icon: string }> = {
-  boiler: { label: "Boiler solare", hint: "Temperature, docce, puffer e pannello solare.", icon: "mdi:water-boiler" },
+  boiler: { label: "Accumulo (CLESS)", hint: "Temperature delle sonde, docce e pannello solare.", icon: "mdi:water-boiler" },
   caldaia: { label: "Caldaia a pellet (Polygon)", hint: "Stato, serbatoio del pellet, programma e preferenze dell'impianto.", icon: "mdi:fire" },
   stufa: { label: "Stufa a pellet", hint: "Stato, potenza, accensione e programma della stufa.", icon: "mdi:stove" },
   termostato: { label: "Termostato ambiente", hint: "Temperatura, obiettivo, modalità e programma.", icon: "mdi:thermostat" },

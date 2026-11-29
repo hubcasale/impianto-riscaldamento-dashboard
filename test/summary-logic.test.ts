@@ -10,15 +10,10 @@ const base: SummaryInput = {
   setBoiler: 50,
   puffer: 61,
   pufferEstimated: false,
-  boilerTop: 55.6,
   collector: 40,
-  integrationPump: "idle",
   collectorPumpOn: false,
-  etaMinutes: null,
   cronoOn: true,
   programActive: true,
-  guardFlag: false,
-  boostActive: false,
   nobodyHome: false,
   nobodyHomeMinutes: null,
   awayEnabled: true,
@@ -42,10 +37,10 @@ test("riepilogo: caldaia in lavoro", () => {
   assert.match(t[0], /in lavoro al 100 %.*fino a 65 °C/);
 });
 
-test("riepilogo: ECO STOP dice a che puffer riparte", () => {
+test("riepilogo: ECO STOP dice a che temperatura della sonda S. BOILER riparte", () => {
   const t = texts({ stoveState: "ECO STOP", puffer: 43 });
   assert.match(t[0], /ECO STOP/);
-  assert.match(t[0], /circa 46 °C \(ora 43 °C\)/);
+  assert.match(t[0], /sonda S\. BOILER dell'accumulo scende a circa 46 °C \(ora 43 °C\)/);
 });
 
 test("riepilogo: accensione", () => {
@@ -59,27 +54,13 @@ test("riepilogo: spenta per assenza", () => {
   assert.match(t, /nessuno era in casa/);
 });
 
-test("riepilogo: vacanza (cronotermostato spento)", () => {
-  assert.match(joined({ stoveState: "OFF", cronoOn: false }), /Cronotermostato disattivato/);
-});
-
 test("riepilogo: fuori fascia e programma attivo", () => {
   assert.match(joined({ stoveState: "OFF", programActive: false }), /Fuori dalle fasce/);
   assert.match(joined({ stoveState: "OFF", programActive: true }), /dovrebbe partire da sola/);
 });
 
-test("riepilogo: salvaguardia", () => {
-  assert.match(joined({ stoveState: "OFF", guardFlag: true }), /partenza inutile/);
-});
-
-test("riepilogo: pompa di integrazione ferma e accesa", () => {
-  assert.match(joined({ integrationPump: "blocked", puffer: 44, boilerTop: 43 }), /ferma: il puffer \(44 °C\).*boiler \(43 °C\)/);
-  assert.match(joined({ integrationPump: "running" }), /Pompa di integrazione accesa/);
-  assert.doesNotMatch(joined({ integrationPump: "idle" }), /Pompa di integrazione/);
-});
-
 test("riepilogo: solare", () => {
-  assert.match(joined({ collectorPumpOn: true, collector: 72 }), /solare sta scaldando.*72 °C/);
+  assert.match(joined({ collectorPumpOn: true, collector: 72 }), /solare sta scaldando l'accumulo.*72 °C/);
   assert.match(joined({ collectorPumpOn: false, collector: 18 }), /solare è fermo.*18 °C/);
 });
 
@@ -105,12 +86,6 @@ test("riepilogo: allarme e pellet vengono per primi", () => {
 
 test("riepilogo: caldaia non raggiungibile", () => {
   assert.match(texts({ stoveState: "unavailable", pufferEstimated: true })[0], /non raggiungibile.*stima dalla sonda/);
-});
-
-test("riepilogo: acqua calda", () => {
-  assert.match(joined({ etaMinutes: 35 }), /pronta tra circa 35 min/);
-  assert.match(joined({ etaMinutes: 0 }), /già a temperatura d'uso/);
-  assert.doesNotMatch(joined({ etaMinutes: null }), /acqua calda/i);
 });
 
 test("riepilogo sole: molte nuvole ma il sole e' libero, il collettore lavora", () => {
@@ -143,26 +118,21 @@ test("riepilogo sole: di notte o senza foto non dice niente sul sole", () => {
   assert.doesNotMatch(joined({ sunElevation: -5, sunAboveHorizon: false, allskyOk: false }), /colline/);
 });
 
-test("modo CLESS: niente pompa di integrazione, la ripartenza parla della sonda S. BOILER e il solare scalda l'accumulo", () => {
-  const eco = summarize({ ...base, cless: true, stoveState: "ECO STOP", setBoiler: 65, puffer: 63, integrationPump: "running", collectorPumpOn: true, collector: 52 });
-  const txt = eco.map((l) => l.text).join(" | ");
-  assert.doesNotMatch(txt, /Pompa di integrazione/);
-  assert.match(txt, /sonda S\. BOILER dell'accumulo/);
-  assert.match(txt, /scaldando l'accumulo/);
-  assert.doesNotMatch(txt, /puffer/);
-  // senza CLESS resta tutto com'era
-  const old = summarize({ ...base, stoveState: "ECO STOP", setBoiler: 65, puffer: 63, integrationPump: "running", collectorPumpOn: true, collector: 52 }).map((l) => l.text).join(" | ");
-  assert.match(old, /Pompa di integrazione accesa/);
-  assert.match(old, /il puffer scende/);
-  assert.match(old, /scaldando il boiler/);
+test("niente frasi del vecchio impianto: pompa di integrazione, tempo dell'acqua, salvaguardia, boiler", () => {
+  const all = [
+    joined({}),
+    joined({ stoveState: "ECO STOP", setBoiler: 65, puffer: 63, collectorPumpOn: true, collector: 52 }),
+    joined({ stoveState: "OFF", cronoOn: true, programActive: true }),
+  ].join(" | ");
+  assert.doesNotMatch(all, /integrazione|pronta tra|partenza inutile|boiler \(/i);
 });
 
-test("modo CLESS: caldaia spenta senza programma = avviso che dovrebbe restare accesa", () => {
-  const lines = summarize({ ...base, cless: true, stoveState: "OFF", cronoOn: false, programActive: false });
+test("caldaia spenta con il cronotermostato spento = avviso che col CLESS dovrebbe restare accesa", () => {
+  const lines = summarize({ ...base, stoveState: "OFF", cronoOn: false, programActive: false });
   const warn = lines.find((l) => /sempre accesa/.test(l.text));
   assert.ok(warn);
   assert.equal(warn!.tone, "warn");
   // nessuno in casa: resta la spiegazione dell'assenza
-  const away = summarize({ ...base, cless: true, stoveState: "OFF", cronoOn: false, awayFlag: true });
+  const away = summarize({ ...base, stoveState: "OFF", cronoOn: false, awayFlag: true });
   assert.ok(away.some((l) => /nessuno era in casa/.test(l.text)));
 });

@@ -66,22 +66,22 @@ test("testo del valore", () => {
   assert.equal(valueText({ value: null, unit: "W", step: 1 }), "–");
 });
 
-test("caldaia: temperatura dell'acqua dal termostato e setpoint del puffer", () => {
+test("caldaia: temperatura dell'acqua dal termostato e set boiler", () => {
   const v = buildSettingsView({
     "climate.casale_acqua": st("heat", { temperature: 65, min_temp: 50, max_temp: 75, target_temp_step: 1 }),
     "number.casale_setpoint_boiler": st("45", { min: 45, max: 70, step: 1, unit_of_measurement: "°C" }),
   });
   assert.equal(v.length, 1);
   assert.equal(v[0].title, "Caldaia a pellet (Polygon)");
-  const [acqua, puffer] = v[0].rows;
+  const [acqua, setBoiler] = v[0].rows;
   assert.equal(acqua.domain, "climate");
   assert.equal(acqua.value, 65);
   assert.equal(acqua.min, 50);
   assert.equal(acqua.max, 75);
   assert.equal(acqua.unit, "°C");
-  assert.equal(puffer.domain, "number");
-  assert.equal(puffer.value, 45);
-  assert.equal(puffer.min, 45);
+  assert.equal(setBoiler.domain, "number");
+  assert.equal(setBoiler.value, 45);
+  assert.equal(setBoiler.min, 45);
 });
 
 test("caldaia: termostato senza temperatura obiettivo", () => {
@@ -184,7 +184,7 @@ test("riepilogo: blocco spento o non disponibile", () => {
   assert.equal(nd[0].summary, "Non disponibile");
 });
 
-test("riepilogo: caldaia e puffer, modello del collettore", () => {
+test("riepilogo: caldaia e set boiler, modello del collettore", () => {
   const v = buildSettingsView({
     "climate.casale_acqua": st("heat", { temperature: 65, min_temp: 50, max_temp: 75, target_temp_step: 1 }),
     "number.casale_setpoint_boiler": st("50", { min: 45, max: 70, step: 1, unit_of_measurement: "°C" }),
@@ -194,7 +194,7 @@ test("riepilogo: caldaia e puffer, modello del collettore", () => {
     "input_number.solare_termico_orientamento": st("270", { min: 0, max: 360, step: 1, unit_of_measurement: "°" }),
   });
   const by = (id: string) => v.find((x) => x.id === id)!;
-  assert.equal(by("caldaia").summary, "Acqua 65 °C · puffer 50 °C");
+  assert.equal(by("caldaia").summary, "Acqua 65 °C · set boiler 50 °C");
   assert.equal(by("solare").summary, "k 0,078 · inerzia 120 min · 22° verso 270°");
   assert.equal(by("solare").group, "taratura");
   assert.equal(by("solare").advanced, true);
@@ -211,40 +211,43 @@ test("attesa di conferma: il riepilogo e le frasi seguono il valore appena scelt
   assert.match(r.sections[0].notes[0], /da 90 minuti/);
 });
 
-test("preferenze: blocco Accumulo CLESS con l'interruttore generale, le docce e l'avviso (senza correzioni delle sonde)", () => {
+test("preferenze: blocco Accumulo CLESS senza interruttore generale, con le docce e l'avviso (senza correzioni delle sonde)", () => {
   const states = {
     "input_boolean.impianto_modo_cless": st("off"),
     "input_number.boiler_solare_delta_alto": st("0.0", { min: -20, max: 20, step: 0.1, unit_of_measurement: "°C" }),
     "input_number.boiler_solare_delta_basso": st("0.0", { min: -20, max: 20, step: 0.1, unit_of_measurement: "°C" }),
-    "input_number.boiler_solare_t_minima_zona": st("38", { min: 30, max: 60, step: 1, unit_of_measurement: "°C" }),
+    "input_number.boiler_solare_t_minima_zona": st("47", { min: 30, max: 60, step: 1, unit_of_measurement: "°C" }),
     "input_boolean.impianto_cless_avviso_spenta": st("on"),
     "input_number.impianto_cless_spenta_minuti": st("20", { min: 5, max: 240, step: 5, unit_of_measurement: "min" }),
   };
-  const off = buildSettingsView(states).find((s) => s.id === "cless")!;
-  assert.equal(off.master?.entity, "input_boolean.impianto_modo_cless");
-  assert.equal(off.master?.on, false);
-  assert.equal(off.rows.length, 3);
-  assert.match(off.summary, /^Spento/);
-  assert.match(off.notes[0], /boiler solare/);
-  assert.equal(off.rows.some((r) => r.entity === "input_number.boiler_solare_delta_alto"), false);
-  const on = buildSettingsView({ ...states, "input_boolean.impianto_modo_cless": st("on") }).find((s) => s.id === "cless")!;
-  assert.match(on.summary, /^Acceso/);
-  assert.match(on.notes[0], /accumulo CLESS/);
+  const v = buildSettingsView(states).find((s) => s.id === "cless")!;
+  // il vecchio interruttore del modo CLESS non c'è più, né come intestazione né tra le righe
+  assert.equal(v.master, undefined);
+  assert.deepEqual(v.rows.map((r) => r.entity), [
+    "input_number.boiler_solare_t_minima_zona",
+    "input_boolean.impianto_cless_avviso_spenta",
+    "input_number.impianto_cless_spenta_minuti",
+  ]);
+  assert.equal(v.summary, "Docce sopra 47 °C · avviso dopo 20 min di caldaia spenta");
+  assert.deepEqual(v.notes, []);
+  assert.doesNotMatch(v.help.what, /boiler solare|puffer|integrazione/);
+  const off = buildSettingsView({ ...states, "input_boolean.impianto_cless_avviso_spenta": st("off") }).find((s) => s.id === "cless")!;
+  assert.equal(off.summary, "Docce sopra 47 °C · avviso spento");
   // senza il pacchetto il blocco non compare
   assert.equal(buildSettingsView({}).some((s) => s.id === "cless"), false);
+  assert.equal(buildSettingsView({ "input_boolean.impianto_modo_cless": st("on") }).some((s) => s.id === "cless"), false);
 });
 
-// ---------------------------------------------------------------- modo CLESS: blocchi nascosti, testi diversi, gestione dall'accumulo
-const CLESS_ON = { "input_boolean.impianto_modo_cless": st("on") };
+// ---------------------------------------------------------------- gestione dall'accumulo
 const NUM = (v: string, extra: Record<string, unknown> = {}) => st(v, { min: 30, max: 75, step: 1, unit_of_measurement: "°C", ...extra });
 const ACC = {
   "input_boolean.caldaia_accumulo_attivo": st("on"),
   "input_number.caldaia_accumulo_t_spegni": NUM("55"),
   "input_number.caldaia_accumulo_t_accendi": NUM("53"),
 };
-test("gestione dall'accumulo: compare solo col CLESS acceso, con interruttore e due soglie", () => {
-  assert.deepEqual(buildSettingsView({ ...ACC }).map((x) => x.id), []);
-  const v = buildSettingsView({ ...ACC, ...CLESS_ON }).find((x) => x.id === "accumulo")!;
+test("gestione dall'accumulo: compare sempre (senza interruttore del modo CLESS), con interruttore e due soglie", () => {
+  assert.deepEqual(buildSettingsView({ ...ACC }).map((x) => x.id), ["accumulo"]);
+  const v = buildSettingsView({ ...ACC }).find((x) => x.id === "accumulo")!;
   assert.equal(v.title, "Gestione dall'accumulo");
   assert.equal(v.group, "riscaldamento");
   assert.equal(v.master?.entity, "input_boolean.caldaia_accumulo_attivo");
@@ -255,29 +258,24 @@ test("gestione dall'accumulo: compare solo col CLESS acceso, con interruttore e 
 });
 
 test("gestione dall'accumulo: spenta dice che decide la caldaia, soglie invertite avvisano", () => {
-  const off = buildSettingsView({ ...ACC, "input_boolean.caldaia_accumulo_attivo": st("off"), ...CLESS_ON }).find((x) => x.id === "accumulo")!;
+  const off = buildSettingsView({ ...ACC, "input_boolean.caldaia_accumulo_attivo": st("off") }).find((x) => x.id === "accumulo")!;
   assert.match(off.summary, /Disattivata/);
   assert.deepEqual(off.notes, []);
-  const inv = buildSettingsView({ ...ACC, "input_number.caldaia_accumulo_t_accendi": NUM("56"), ...CLESS_ON }).find((x) => x.id === "accumulo")!;
+  const inv = buildSettingsView({ ...ACC, "input_number.caldaia_accumulo_t_accendi": NUM("56") }).find((x) => x.id === "accumulo")!;
   assert.equal(inv.notes.length, 2);
   assert.match(inv.notes[1], /più bassa/);
 });
 
-test("caldaia: col CLESS il set boiler è «Set boiler (sonda S. BOILER)» e l'acqua ha la nota sull'isteresi", () => {
-  const base = {
+test("caldaia: il set boiler è «Set boiler (sonda S. BOILER)» e l'acqua ha la nota sull'isteresi", () => {
+  const v = buildSettingsView({
     "climate.casale_acqua": st("heat", { temperature: 60, min_temp: 50, max_temp: 75, target_temp_step: 1 }),
     "number.casale_setpoint_boiler": st("45", { min: 45, max: 70, step: 1, unit_of_measurement: "°C" }),
-  };
-  const vecchio = buildSettingsView(base)[0];
-  assert.equal(vecchio.rows[1].label, "Setpoint del puffer da 50 litri");
-  assert.match(vecchio.summary, /puffer 45 °C/);
-  const cless = buildSettingsView({ ...base, ...CLESS_ON })[0];
-  assert.equal(cless.cless, true);
-  assert.equal(cless.rows[1].label, "Set boiler (sonda S. BOILER)");
-  assert.match(cless.summary, /Acqua 60 °C · set boiler 45 °C/);
-  assert.match(cless.rows[0].hint ?? "", /isteresi/);
-  assert.match(cless.help.what, /S\. BOILER/);
-  assert.doesNotMatch(cless.rows[1].help?.what ?? "", /50 litri/);
+  })[0];
+  assert.equal(v.rows[1].label, "Set boiler (sonda S. BOILER)");
+  assert.match(v.summary, /Acqua 60 °C · set boiler 45 °C/);
+  assert.match(v.rows[0].hint ?? "", /isteresi/);
+  assert.match(v.help.what, /S\. BOILER/);
+  for (const r of v.rows) assert.doesNotMatch(`${r.label} ${r.hint ?? ""} ${r.help?.what ?? ""}`, /50 litri|puffer/);
 });
 
 test("stagione: voci tradotte, voce attuale e servizio di scrittura", () => {

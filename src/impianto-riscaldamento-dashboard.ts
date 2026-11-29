@@ -2,7 +2,7 @@ import "./plant-card";
 import "./schedule-card";
 import "./rooms-card";
 
-const VERSION = "0.5.15";
+const VERSION = "0.5.16";
 
 declare global {
   interface Window {
@@ -14,8 +14,8 @@ window.customCards = window.customCards || [];
 window.customCards.push(
   {
     type: "impianto-overview-card",
-    name: "Impianto: boiler solare e caldaia",
-    description: "Boiler solare con temperature alta e bassa, docce stimate, puffer e caldaia a pellet con i dati principali.",
+    name: "Impianto: accumulo CLESS e caldaia",
+    description: "Accumulo CLESS con le temperature delle sonde, docce stimate, pannello solare e caldaia a pellet con i dati principali.",
   },
   {
     type: "impianto-rooms-card",

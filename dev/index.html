@@ -69,7 +69,7 @@ const now = new Date().toISOString();
 const S = {};
 const set = (id, state, attributes = {}) => (S[id] = { entity_id: id, state: String(state), last_changed: now, attributes });
 
-// boiler solare e stime
+// accumulo CLESS: sonde S3 (alto) e S2 (basso), modello delle docce
 set("sensor.boiler_solare_alto_stimato", parseFloat(q.get("alto") || "55.6"), { unit_of_measurement: "°C" });
 set("sensor.boiler_solare_basso_stimato", parseFloat(q.get("basso") || "23.1"), { unit_of_measurement: "°C" });
 set("input_number.boiler_solare_volume", 190);
@@ -103,10 +103,7 @@ set("sensor.casale_pressione_acqua", 1.2);
 set("sensor.casale_pressione_braciere", 0.9);
 set("sensor.casale_estrattore_fumi", 0);
 set("sensor.casale_pompa_acqua", q.get("pompa") || "OFF");
-set("input_boolean.impianto_modo_cless", q.get("cless") ? "on" : "off");
-set("input_number.boiler_solare_delta_alto", 0, { min: -20, max: 20, step: 0.1, unit_of_measurement: "°C" });
-set("input_number.boiler_solare_delta_basso", 0, { min: -20, max: 20, step: 0.1, unit_of_measurement: "°C" });
-set("input_number.boiler_solare_t_minima_zona", q.get("cless") ? 47 : 38, { min: 30, max: 60, step: 1, unit_of_measurement: "°C" });
+set("input_number.boiler_solare_t_minima_zona", 47, { min: 30, max: 60, step: 1, unit_of_measurement: "°C" });
 set("input_boolean.impianto_cless_avviso_spenta", "on");
 set("input_number.impianto_cless_spenta_minuti", 20, { min: 5, max: 240, step: 5, unit_of_measurement: "min" });
 // gestione dall'accumulo (ha-packages/caldaia_accumulo.yaml)
@@ -121,21 +118,11 @@ set("sensor.caldaia_accensioni_oggi", 6);
 set("sensor.caldaia_accensioni_ieri", 7);
 set("sensor.caldaia_stand_by_oggi", 0);
 set("sensor.caldaia_ore_in_lavoro_oggi", 2.4);
-set("binary_sensor.caldaia_richiesta_acs", "off");
 set("binary_sensor.caldaia_richiesta_riscaldamento", "off");
-set("binary_sensor.caldaia_consenso_suggerito", "off");
-// accensione rapida (?boost=pronta|attiva|non_serve|puffer_caldo|accesa|limite  ?eta=35)
-set("sensor.caldaia_acqua_pronta_tra", q.get("eta") ?? "35", { unit_of_measurement: "min" });
-set("sensor.caldaia_accensione_rapida_stato", q.get("boost") || "pronta");
-// pompe della centralina solare (?pompe=ferme|collettore|integrazione|entrambe|bloccata)
+// pompa del collettore solare (?pompe=ferme|collettore)
 const pompe = q.get("pompe") || "ferme";
-set("binary_sensor.caldaia_pompa_integrazione_attiva", ["integrazione", "entrambe"].includes(pompe) ? "on" : "off");
-set("binary_sensor.caldaia_pompa_collettore_attiva", ["collettore", "entrambe"].includes(pompe) || q.get("pannello") === "attiva" ? "on" : "off");
-set("sensor.garage_bs_pompa_integrazione_potenza", ["integrazione", "entrambe"].includes(pompe) ? 47.2 : 0, { unit_of_measurement: "W" });
-set("sensor.garage_centralina_solare_pompe_potenza", ["collettore", "entrambe"].includes(pompe) ? 32.2 : 1.1, { unit_of_measurement: "W" });
-set("binary_sensor.garage_bs_pompa_integrazione_ingresso_0", ["integrazione", "entrambe", "bloccata"].includes(pompe) ? "on" : "off");
-set("input_boolean.caldaia_integrazione_blocco_attivo", pompe === "bloccata" ? "on" : "off");
-set("binary_sensor.caldaia_integrazione_inutile", pompe === "bloccata" ? "on" : "off");
+set("binary_sensor.caldaia_pompa_collettore_attiva", pompe === "collettore" || q.get("pannello") === "attiva" ? "on" : "off");
+set("sensor.garage_centralina_solare_pompe_potenza", pompe === "collettore" ? 32.2 : 1.1, { unit_of_measurement: "W" });
 // pellet (?pellet=ok|riserva|vuoto|aperto)
 const pel = q.get("pellet") || "ok";
 set("binary_sensor.casale_riserva_legna", pel === "riserva" ? "on" : "off");
@@ -159,28 +146,12 @@ set("sensor.caldaia_pellet_settimana", 63.8, { unit_of_measurement: "kg" });
 set("sensor.caldaia_pellet_mese", 211, { unit_of_measurement: "kg" });
 // preferenze (finestra aperta con ?impostazioni=1)
 const nb = (id, v, extra = {}) => set(id, v, { min: 0, max: 100, step: 1, ...extra });
-set("input_boolean.caldaia_integrazione_blocco_attivo", "on");
-set("input_boolean.caldaia_integrazione_forzatura_attiva", "off");
-nb("input_number.caldaia_integrazione_delta_blocco", 4, { min: 0, max: 15, step: 0.5, unit_of_measurement: "°C" });
-nb("input_number.caldaia_integrazione_delta_sblocco", 7, { min: 1, max: 20, step: 0.5, unit_of_measurement: "°C" });
-nb("input_number.caldaia_integrazione_temp_max", 60, { min: 40, max: 70, step: 1, unit_of_measurement: "°C" });
-nb("input_number.caldaia_integrazione_isteresi_max", 2, { min: 0.5, max: 10, step: 0.5, unit_of_measurement: "°C" });
-set("input_boolean.centralina_pompe_misura_attiva", "on");
-nb("input_number.centralina_pompe_w_ferme", 15, { min: 0, max: 40, step: 0.5, unit_of_measurement: "W" });
-nb("input_number.centralina_pompe_w_collettore_max", 42, { min: 10, max: 60, step: 0.5, unit_of_measurement: "W" });
-nb("input_number.centralina_pompe_w_entrambe_min", 65, { min: 30, max: 120, step: 0.5, unit_of_measurement: "W" });
-nb("input_number.centralina_pompa_integrazione_w_min", 20, { min: 1, max: 100, step: 1, unit_of_measurement: "W" });
 nb("input_number.caldaia_pellet_kg_h_min", 1.63, { min: 0.5, max: 5, step: 0.01, unit_of_measurement: "kg/h" });
 nb("input_number.caldaia_pellet_kg_h_max", 5.6, { min: 1, max: 10, step: 0.01, unit_of_measurement: "kg/h" });
 nb("input_number.caldaia_pellet_kg_h_mantenimento", 0.2, { min: 0, max: 1, step: 0.05, unit_of_measurement: "kg/h" });
 nb("input_number.caldaia_pellet_g_accensione", 200, { min: 0, max: 500, step: 10, unit_of_measurement: "g" });
 nb("input_number.caldaia_pellet_fattore", 1, { min: 0.5, max: 2, step: 0.01 });
-nb("input_number.caldaia_salvaguardia_t_puffer", 40, { min: 30, max: 70, step: 1, unit_of_measurement: "°C" });
 nb("input_number.caldaia_assenza_t_esterna_min", 5, { min: -10, max: 15, step: 1, unit_of_measurement: "°C" });
-nb("input_number.caldaia_acs_t_accendi", 40, { min: 30, max: 60, step: 1, unit_of_measurement: "°C" });
-nb("input_number.caldaia_acs_t_spegni", 55, { min: 35, max: 70, step: 1, unit_of_measurement: "°C" });
-nb("input_number.caldaia_acs_t_emergenza", 36, { min: 25, max: 55, step: 1, unit_of_measurement: "°C" });
-nb("input_number.caldaia_acs_potenza_solare_min", 1, { min: 0, max: 5, step: 0.1, unit_of_measurement: "kW" });
 nb("input_number.solare_termico_k", 0.078, { min: 0.01, max: 0.3, step: 0.001, unit_of_measurement: "K·m²/W" });
 nb("input_number.solare_termico_tau", 120, { min: 1, max: 360, step: 5, unit_of_measurement: "min" });
 nb("input_number.solare_termico_inclinazione", 22, { min: 0, max: 90, step: 1, unit_of_measurement: "°" });
@@ -209,9 +180,6 @@ set("input_boolean.caldaia_assenza_attiva", "on");
 set("input_boolean.caldaia_assenza_ha_spento", "off");
 set("input_boolean.caldaia_assenza_ospiti", "off");
 set("input_number.caldaia_assenza_minuti", 60);
-// salvaguardia (?salvaguardia=off)
-set("input_boolean.caldaia_salvaguardia_attiva", q.get("salvaguardia") === "off" ? "off" : "on");
-set("input_boolean.caldaia_salvaguardia_ha_spento", "off");
 // programmazione (dati reali del 4 ottobre 2026; P3 volutamente sovrapposto a P1 il lunedì per vedere l'avviso)
 set("switch.casale_cronotermostato_settimanale", "on");
 const slugs = ["lunedi","martedi","mercoledi","giovedi","venerdi","sabato","domenica"];
@@ -343,7 +311,6 @@ const hass = {
         else if (id.includes("potenza_reale")) v = cycle(t) === "WORK" ? 100 : cycle(t) === "START" ? 60 : 0;
         else if (id.includes("puffer_generatore")) v = 40 + 15 * Math.sin(h6 * 6.28);
         else if (id.includes("puffer_minima_riscaldamento")) v = 33 + 9 * Math.sin(h6 * 6.28);
-        else if (id.includes("garage_bs_pompa")) v = Math.sin(h6 * 6.28) > 0.2 ? 47 : 1;
         else if (id.includes("solare_serpentina_ingresso")) v = 30 + 40 * Math.max(0, Math.sin(day - 1.5));
         else if (id.includes("solare_serpentina_uscita")) v = 26 + 24 * Math.max(0, Math.sin(day - 1.3));
         else if (id.includes("irraggiamento_sul_piano") && id.includes("solare_termico")) v = 650 * Math.max(0, Math.sin(day - 1.4)) * (0.8 + 0.2 * Math.sin(h6 * 20));
@@ -403,13 +370,7 @@ const hass = {
       push();
       return;
     }
-    if (domain === "script") {
-      const attiva = data.entity_id === "script.caldaia_accensione_rapida";
-      S["sensor.caldaia_accensione_rapida_stato"].state = attiva ? "attiva" : "pronta";
-      hass.states = { ...S };
-      push();
-      return;
-    }
+    if (domain === "script") return;
     // simula la risposta del cloud dopo un po'
     setTimeout(() => {
       const e = S[data.entity_id];
@@ -479,7 +440,7 @@ if (q.get("pellet_popup")) setTimeout(() => cards[0]._openPellet(), 700);
 if (q.get("pellet_grafici")) setTimeout(() => { cards[0]._openPelletCharts(); const d = document.querySelector("impianto-pellet-charts-dialog"); if (q.get("periodo")) d._setRange(q.get("periodo")); if (q.get("tocca")) setTimeout(() => { d._selT = Date.now() - parseFloat(q.get("tocca")) * 86400000; d._selBar = 2; }, 1500); }, 800);
 if (q.get("stufa_alta")) setTimeout(() => { const c = cards[0]._stufaCard; if (c) c.style.minHeight = q.get("stufa_alta") + "px"; }, 2500);
 if (q.get("stufa_popup")) setTimeout(() => cards[0]._openStufa(), 1500);
-if (q.get("conferma")) setTimeout(() => (q.get("conferma") === "stufa" ? cards[0]._stufaPress() : cards[0]._press()), 1500);
+if (q.get("conferma") === "stufa") setTimeout(() => cards[0]._stufaPress(), 1500);
 if (q.get("auto")) setTimeout(() => document.querySelector("impianto-confirm-dialog").shadowRoot.querySelector(q.get("auto") === "annulla" ? "button.cancel" : "button.ok").click(), 2300);
 if (q.get("stato_popup")) setTimeout(() => cards[0]._openInfo(), 200);
 if (q.get("altri")) setTimeout(() => cards[0]._openDetails(), 200);

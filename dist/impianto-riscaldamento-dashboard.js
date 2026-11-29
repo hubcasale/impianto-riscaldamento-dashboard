@@ -739,24 +739,6 @@ var DEFAULT_MODEL = {
   showerVolume: 40,
   showerTemp: 38
 };
-function showersEstimate(top, bottom, m2) {
-  if (top === null) return null;
-  const span = m2.showerTemp - m2.mainsTemp;
-  if (span <= 0 || m2.showerVolume <= 0) return null;
-  const zones = [
-    [m2.volume * m2.topShare, top],
-    [m2.volume * (1 - m2.topShare), bottom ?? top]
-  ];
-  const floor = m2.coilMin ?? null;
-  let liters = 0;
-  for (const [v2, t3] of zones) {
-    if (t3 === null) continue;
-    if (floor !== null) {
-      if (t3 >= Math.max(floor, m2.showerTemp)) liters += v2 * (t3 - floor) / span;
-    } else if (t3 >= m2.showerTemp) liters += v2 * (t3 - m2.mainsTemp) / span;
-  }
-  return Math.floor(liters / m2.showerVolume);
-}
 var CLESS_ZONE_MIN = 43;
 function showersFromZones(temps, m2) {
   const known = temps.filter((t3) => t3 !== null && Number.isFinite(t3));
@@ -821,29 +803,6 @@ function toNumber(state) {
   const n5 = Number(state);
   return Number.isFinite(n5) ? n5 : null;
 }
-var BOOST_LABEL = {
-  pronta: ["Avvia caldaia", ""],
-  attiva: ["Annulla", "accensione in corso"],
-  non_serve: ["Non serve", "acqua gi\xE0 calda"],
-  puffer_caldo: ["Puffer caldo", "il calore c'\xE8 gi\xE0"],
-  accesa: ["Gi\xE0 accesa", "in accensione o al lavoro"],
-  in_attesa: ["In attesa", "ECO STOP: riparte da sola"],
-  in_arresto: ["In spegnimento", "riprova tra poco"],
-  allarme: ["Allarme", "caldaia bloccata"],
-  limite: ["Limite di oggi", "accensioni rapide"],
-  non_disponibile: ["Non disponibile", "mancano dati"]
-};
-function boostButton(state, armed) {
-  const key = state && state in BOOST_LABEL ? state : "non_disponibile";
-  const [label, sub] = BOOST_LABEL[key];
-  if (key === "pronta") return armed ? { label: "Conferma?", sub: "tocca ancora", action: "go" } : { label, sub, action: "go" };
-  if (key === "attiva") return armed ? { label: "Conferma?", sub: "annulla e spegni", action: "cancel" } : { label, sub, action: "cancel" };
-  return { label, sub, action: "none" };
-}
-function etaText(minutes) {
-  if (minutes === null) return "\u2013";
-  return `${Math.round(minutes)} min`;
-}
 function pelletStatus(reserve, empty, open) {
   if (empty) return { key: "vuoto", label: "Vuoto" };
   if (reserve) return { key: "riserva", label: "In riserva" };
@@ -851,24 +810,11 @@ function pelletStatus(reserve, empty, open) {
   if (reserve === null && empty === null && open === null) return { key: "nd", label: "\u2013" };
   return { key: "ok", label: "OK" };
 }
-var MIN_SHOWN_W = 5;
-function pumpWatts(w2) {
-  return w2 !== null && w2 >= MIN_SHOWN_W ? ` \xB7 ${Math.round(w2)} W` : "";
-}
-function integrationPumpPill(running, called, blockEnabled, blockWanted, watts) {
-  if (blockEnabled === true && blockWanted === true && called === true) return { key: "blocked", label: "integrazione bloccata" };
-  if (running === true) return { key: "running", label: `integrazione${pumpWatts(watts)}` };
-  return { key: "idle", label: "integrazione" };
-}
 function stovePumpRunning(state) {
   if (state === void 0 || state === null) return null;
   const s4 = state.trim();
   if (s4 === "" || s4 === "unknown" || s4 === "unavailable") return null;
   return s4.toUpperCase() !== "OFF";
-}
-function collectorPumpPill(running, watts) {
-  if (running === true) return { key: "running", label: `collettore${pumpWatts(watts)}` };
-  return { key: "idle", label: "collettore" };
 }
 function panelModel(pumpOn, measured, estimated, maxPredicted, maxToday) {
   let value = null;
@@ -936,7 +882,6 @@ var SETTINGS_GROUPS = [
   { id: "casa", title: "Quando esci di casa" },
   { id: "taratura", title: "Taratura", note: "Valori che si cambiano di rado: con quelli giusti non serve toccarli." }
 ];
-var CLESS_MODE_ENTITY = "input_boolean.impianto_modo_cless";
 var H2 = (what, when, suggested) => ({ what, when, ...suggested ? { suggested } : {} });
 var SETTINGS_SECTIONS = [
   {
@@ -945,46 +890,31 @@ var SETTINGS_SECTIONS = [
     icon: "mdi:fire",
     title: "Caldaia a pellet (Polygon)",
     help: H2(
-      "Le temperature che la Polygon deve raggiungere: l'acqua di riscaldamento e il puffer da 50 litri che serve l'acqua calda.",
-      "Cambiale solo se vuoi una casa pi\xF9 calda o pi\xF9 acqua calda; i programmi della scheda di programmazione hanno i loro valori."
+      "Le temperature che la Polygon deve raggiungere: il target dell'acqua della caldaia e la soglia della sonda S. BOILER dell'accumulo.",
+      "Cambiale solo se vuoi pi\xF9 calore a ogni accensione o pi\xF9 acqua calda; i programmi della scheda di programmazione hanno i loro valori."
     ),
-    cless: {
-      help: H2(
-        "Le temperature che la Polygon deve raggiungere: il target dell'acqua della caldaia e la soglia della sonda S. BOILER dell'accumulo.",
-        "Cambiale solo se vuoi pi\xF9 calore a ogni accensione o pi\xF9 acqua calda; i programmi della scheda di programmazione hanno i loro valori."
-      )
-    },
     fields: [
       {
         kind: "climate",
         entity: "climate.casale_acqua",
         label: "Temperatura dell'acqua della caldaia",
-        hint: "Setpoint dell'acqua di riscaldamento. I programmi della scheda di programmazione hanno i loro valori.",
-        help: H2("Il setpoint dell'acqua di riscaldamento della Polygon.", "Quando la casa \xE8 troppo fredda o troppo calda con i termosifoni.", "Quello che usi di solito nei programmi."),
-        cless: {
-          hint: "Target dell'acqua della caldaia: si ferma in ECO STOP a target + 5 \xB0C e riparte da sola a target \u2212 isteresi (l'isteresi si imposta sulla caldaia).",
-          help: H2(
-            "Il target dell'acqua della Polygon. In ECO STOP la caldaia si ferma quando l'acqua arriva a circa 5 \xB0C sopra il target e riparte da sola quando scende a target meno l'isteresi, che si imposta sulla caldaia.",
-            "Per scaldare di pi\xF9 l'accumulo a ogni accensione (target pi\xF9 alto) o per accendere meno spesso. Le ripartenze con l'accumulo caldo le governa il blocco \xABGestione dall'accumulo\xBB.",
-            "60 \xB0C con isteresi 20 \xB0C: riparte da sola a circa 40 \xB0C."
-          )
-        }
+        hint: "Target dell'acqua della caldaia: si ferma in ECO STOP a target + 5 \xB0C e riparte da sola a target \u2212 isteresi (l'isteresi si imposta sulla caldaia).",
+        help: H2(
+          "Il target dell'acqua della Polygon. In ECO STOP la caldaia si ferma quando l'acqua arriva a circa 5 \xB0C sopra il target e riparte da sola quando scende a target meno l'isteresi, che si imposta sulla caldaia.",
+          "Per scaldare di pi\xF9 l'accumulo a ogni accensione (target pi\xF9 alto) o per accendere meno spesso. Le ripartenze con l'accumulo caldo le governa il blocco \xABGestione dall'accumulo\xBB.",
+          "60 \xB0C con isteresi 20 \xB0C: riparte da sola a circa 40 \xB0C."
+        )
       },
       {
         kind: "number",
         entity: "number.casale_setpoint_boiler",
-        label: "Setpoint del puffer da 50 litri",
-        hint: "Setpoint boiler della Polygon (consenso per l'acqua calda sanitaria).",
-        help: H2("Il setpoint boiler della Polygon: sotto questa temperatura il puffer chiede calore per l'acqua calda sanitaria.", "Alzalo se l'acqua calda finisce presto, abbassalo per consumare meno pellet."),
-        cless: {
-          label: "Set boiler (sonda S. BOILER)",
-          hint: "Soglia della sonda S. BOILER sull'accumulo, impostata sulla caldaia. La gestione dall'accumulo ha le sue soglie.",
-          help: H2(
-            "Il \xABsetpoint boiler\xBB della Polygon: la soglia della sonda S. BOILER, quella dell'acqua calda sanitaria nell'accumulo. Non \xE8 la soglia con cui la gestione dall'accumulo ferma o riaccende la caldaia.",
-            "Come rete di sicurezza: sotto questa temperatura (meno un margine) la caldaia chiede calore da sola.",
-            "45\u201350 \xB0C."
-          )
-        }
+        label: "Set boiler (sonda S. BOILER)",
+        hint: "Soglia della sonda S. BOILER sull'accumulo, impostata sulla caldaia. La gestione dall'accumulo ha le sue soglie.",
+        help: H2(
+          "Il \xABsetpoint boiler\xBB della Polygon: la soglia della sonda S. BOILER, quella dell'acqua calda sanitaria nell'accumulo. Non \xE8 la soglia con cui la gestione dall'accumulo ferma o riaccende la caldaia.",
+          "Come rete di sicurezza: sotto questa temperatura (meno un margine) la caldaia chiede calore da sola.",
+          "45\u201350 \xB0C."
+        )
       },
       {
         kind: "select",
@@ -1001,21 +931,13 @@ var SETTINGS_SECTIONS = [
   {
     id: "cless",
     group: "riscaldamento",
-    master: "input_boolean.impianto_modo_cless",
     icon: "mdi:water-boiler",
     title: "Accumulo CLESS",
     help: H2(
-      "Si accende quando l'accumulo REQ.A CLESS ha preso il posto del boiler solare da 200 L e del puffer da 50 L. La scheda disegna l'accumulo senza puffer n\xE9 pompa di integrazione, il modello del serbatoio passa a 510 L e le regole del vecchio boiler (salvaguardia delle partenze, blocco della pompa di integrazione, tempo per l'acqua pronta) si fermano: la caldaia resta accesa per produrre l'acqua calda.",
-      "Accendilo il giorno in cui il CLESS \xE8 installato; spegnendolo torna tutto com'era."
+      "L'accumulo REQ.A CLESS produce l'acqua calda sanitaria con la sua serpentina: la caldaia resta accesa per tenerlo caldo. Qui si regola come la scheda conta le docce disponibili e l'avviso quando la caldaia resta spenta.",
+      "Di rado: quando le docce stimate non tornano con quelle vere, o per cambiare l'avviso."
     ),
     fields: [
-      {
-        kind: "toggle",
-        entity: "input_boolean.impianto_modo_cless",
-        label: "Modo CLESS",
-        hint: "Acceso: accumulo CLESS, senza puffer n\xE9 pompa di integrazione. Spento: boiler solare e puffer di prima.",
-        help: H2("Interruttore generale: passa l'impianto dal boiler solare con il puffer all'accumulo CLESS.", "Il giorno della posa del CLESS.")
-      },
       {
         kind: "number",
         entity: "input_number.boiler_solare_t_minima_zona",
@@ -1043,7 +965,6 @@ var SETTINGS_SECTIONS = [
     master: "input_boolean.caldaia_accumulo_attivo",
     icon: "mdi:water-boiler-auto",
     title: "Gestione dall'accumulo",
-    onlyCless: true,
     help: H2(
       "Decide le ripartenze della caldaia dalla sonda S. BOILER dell'accumulo e non dall'acqua della caldaia: se la caldaia riparte da sola con l'accumulo ancora caldo la partenza si annulla; spenta cos\xEC, si riaccende quando l'accumulo si raffredda.",
       "Per far accendere la caldaia meno spesso, solo quando l'accumulo ha davvero bisogno di calore. Disattivalo per lasciare le ripartenze alla caldaia.",
@@ -1233,9 +1154,7 @@ function num(v2, fallback) {
 }
 function buildSettingsView(states, sections = SETTINGS_SECTIONS) {
   const out = [];
-  const cless = states[CLESS_MODE_ENTITY]?.state === "on";
   for (const sec of sections) {
-    if (!cless && sec.onlyCless) continue;
     const all = [];
     for (const f3 of sec.fields) {
       const st = states[f3.entity];
@@ -1254,9 +1173,9 @@ function buildSettingsView(states, sections = SETTINGS_SECTIONS) {
         entity: f3.entity,
         ...choices ? { choices, choice: unavailable ? null : options.includes(st.state) ? st.state : null } : {},
         domain: f3.entity.split(".")[0],
-        label: cless && f3.cless?.label || f3.label,
-        hint: cless && f3.cless?.hint !== void 0 ? f3.cless.hint : f3.hint,
-        help: cless && f3.cless?.help || f3.help,
+        label: f3.label,
+        hint: f3.hint,
+        help: f3.help,
         on: st.state === "on",
         value,
         unit: isClimate ? "\xB0C" : String(st.attributes.unit_of_measurement ?? ""),
@@ -1273,10 +1192,9 @@ function buildSettingsView(states, sections = SETTINGS_SECTIONS) {
       id: sec.id,
       group: sec.group,
       icon: sec.icon,
-      title: cless && sec.cless?.title || sec.title,
+      title: sec.title,
       advanced: !!sec.advanced,
-      help: cless && sec.cless?.help || sec.help,
-      cless,
+      help: sec.help,
       master,
       rows,
       summary: "",
@@ -1348,11 +1266,18 @@ function sectionSummaryText(sec, rows) {
   if (sec.master?.unavailable) return "Non disponibile";
   switch (sec.id) {
     case "caldaia":
-      return `Acqua ${italianValue(g2("climate.casale_acqua"))} \xB7 ${sec.cless ? "set boiler" : "puffer"} ${italianValue(g2("number.casale_setpoint_boiler"))}${g2("select.garage_casale_stagione")?.choice ? ` \xB7 ${choiceLabel(g2("select.garage_casale_stagione"))}` : ""}`;
+      return `Acqua ${italianValue(g2("climate.casale_acqua"))} \xB7 set boiler ${italianValue(g2("number.casale_setpoint_boiler"))}${g2("select.garage_casale_stagione")?.choice ? ` \xB7 ${choiceLabel(g2("select.garage_casale_stagione"))}` : ""}`;
     case "accumulo":
       return sec.master?.on ? `Attiva: non riparte da ${italianValue(g2("input_number.caldaia_accumulo_t_spegni"))}, riaccende sotto ${italianValue(g2("input_number.caldaia_accumulo_t_accendi"))}` : "Disattivata: la caldaia riparte quando decide lei";
-    case "cless":
-      return sec.master?.on ? "Acceso: accumulo CLESS, senza puffer n\xE9 integrazione" : "Spento: boiler solare da 200 L e puffer";
+    case "cless": {
+      const avviso = g2("input_boolean.impianto_cless_avviso_spenta");
+      const zona = g2("input_number.boiler_solare_t_minima_zona");
+      const parts = [
+        ...zona ? [`Docce sopra ${italianValue(zona)}`] : [],
+        ...avviso ? [avviso.on ? `avviso dopo ${italianValue(g2("input_number.impianto_cless_spenta_minuti"))} di caldaia spenta` : "avviso spento"] : []
+      ];
+      return parts.length ? parts.join(" \xB7 ") : `${rows.length} ${rows.length === 1 ? "impostazione" : "impostazioni"}`;
+    }
     case "assenza": {
       if (!sec.master?.on) return "Disattivato: la caldaia non si spegne da sola";
       const ospiti = g2("input_boolean.caldaia_assenza_ospiti");
@@ -1370,11 +1295,6 @@ function sectionSummaryText(sec, rows) {
 }
 function sectionNotes(sec, rows) {
   const g2 = (e5) => byEntity(rows, e5);
-  if (sec.id === "cless") {
-    return [
-      sec.master?.on ? "La scheda mostra l'accumulo CLESS. La salvaguardia delle partenze, il blocco della pompa di integrazione e il tempo per l'acqua pronta sono fermi e nascosti da queste preferenze: le ripartenze della caldaia le decide il blocco \xABGestione dall'accumulo\xBB, oppure la caldaia da sola." : "Sono attive le regole del boiler solare e del puffer da 50 litri."
-    ];
-  }
   if (sec.id === "accumulo") {
     const spegni = g2("input_number.caldaia_accumulo_t_spegni");
     const accendi = g2("input_number.caldaia_accumulo_t_accendi");
@@ -2549,16 +2469,15 @@ function stoveStateColor(state) {
   return "#475569";
 }
 var S3 = {
-  puffer: { id: "puffer", entityKey: "puffer_effective", label: "Puffer 50 L", unit: "\xB0C", color: "#f97316", axis: "l", decimals: 1 },
-  boilerTop: { id: "boilerTop", entityKey: "boiler_top", label: "Boiler alto (S3)", unit: "\xB0C", color: "#ef4444", axis: "l", decimals: 1 },
-  boilerBottom: { id: "boilerBottom", entityKey: "boiler_bottom", label: "Boiler basso (S2)", unit: "\xB0C", color: "#3b82f6", axis: "l", decimals: 1 },
-  integIn: { id: "integIn", entityKey: "coil_integ_in", label: "Puffer, pozzetto c (generatore)", unit: "\xB0C", color: "#ec4899", axis: "l", decimals: 1 },
-  integOut: { id: "integOut", entityKey: "coil_integ_out", label: "Puffer, pozzetto b (minima riscaldamento)", unit: "\xB0C", color: "#0ea5e9", axis: "l", decimals: 1 },
+  puffer: { id: "puffer", entityKey: "puffer_effective", label: "Puffer S. BOILER (caldaia)", unit: "\xB0C", color: "#f97316", axis: "l", decimals: 1 },
+  boilerTop: { id: "boilerTop", entityKey: "boiler_top", label: "Puffer alto (S3)", unit: "\xB0C", color: "#ef4444", axis: "l", decimals: 1 },
+  boilerBottom: { id: "boilerBottom", entityKey: "boiler_bottom", label: "Puffer basso (S2)", unit: "\xB0C", color: "#3b82f6", axis: "l", decimals: 1 },
+  integIn: { id: "integIn", entityKey: "coil_integ_in", label: "Puffer generatore (c)", unit: "\xB0C", color: "#ec4899", axis: "l", decimals: 1 },
+  integOut: { id: "integOut", entityKey: "coil_integ_out", label: "Puffer minima riscaldamento (b)", unit: "\xB0C", color: "#0ea5e9", axis: "l", decimals: 1 },
   stoveWater: { id: "stoveWater", entityKey: "stove_water", label: "Acqua caldaia", unit: "\xB0C", color: "#a855f7", axis: "l", decimals: 1 },
   collector: { id: "collector", entityKey: "collector_temp", label: "Collettore solare", unit: "\xB0C", color: "#eab308", axis: "l", decimals: 1 },
   smoke: { id: "smoke", entityKey: "smoke", label: "Fumi", unit: "\xB0C", color: "#94a3b8", axis: "l", decimals: 0 },
   power: { id: "power", entityKey: "power", label: "Potenza caldaia", unit: "%", color: "#22c55e", axis: "r", decimals: 0 },
-  integW: { id: "integW", entityKey: "integration_power", label: "Pompa integrazione", unit: "W", color: "#22c55e", axis: "r", decimals: 0 },
   solarIn: { id: "solarIn", entityKey: "coil_solar_in", label: "Serpentina solare, ingresso", unit: "\xB0C", color: "#f59e0b", axis: "l", decimals: 1 },
   solarOut: { id: "solarOut", entityKey: "coil_solar_out", label: "Serpentina solare, uscita", unit: "\xB0C", color: "#06b6d4", axis: "l", decimals: 1 },
   solarKw: { id: "solarKw", entityKey: "solar_power", label: "Potenza solare", unit: "kW", color: "#22c55e", axis: "r", decimals: 2 },
@@ -2570,7 +2489,7 @@ var S3 = {
   stationCorr: { id: "stationCorr", entityKey: "irr_station_corrected", label: "Irraggiamento orizzontale (stazione, corretto)", unit: "W/m\xB2", color: "#f59e0b", axis: "l", decimals: 0 },
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m\xB2", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
-  collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione Elios (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 }
+  collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 }
 };
 var on = (s4) => ({ ...s4, on: true });
 var off = (s4) => ({ ...s4, on: false });
@@ -2586,9 +2505,9 @@ var CHART_GROUPS = [
     series: [on(S3.stoveWater), on(S3.puffer), off(S3.smoke), on(S3.power)]
   },
   {
-    id: "integrazione",
-    title: "Pompa di integrazione",
-    series: [on(S3.puffer), on(S3.boilerTop), off(S3.integIn), off(S3.integOut), on(S3.integW)]
+    id: "puffer",
+    title: "Puffer",
+    series: [on(S3.boilerTop), on(S3.boilerBottom), on(S3.puffer), on(S3.integIn), on(S3.integOut)]
   },
   {
     id: "irraggiamento",
@@ -2606,22 +2525,8 @@ var CHART_GROUPS = [
     series: [on(S3.collector), on(S3.solarIn), on(S3.solarOut), on(S3.boilerBottom), off(S3.solarKw)]
   }
 ];
-var CLESS_LABELS = {
-  puffer: "Puffer S. BOILER (caldaia)",
-  boilerTop: "Puffer alto (S3)",
-  boilerBottom: "Puffer basso (S2)",
-  integIn: "Puffer generatore (c)",
-  integOut: "Puffer minima riscaldamento (b)"
-};
-function clessSeries(s4) {
-  const label = CLESS_LABELS[s4.id];
-  return label ? { ...s4, label } : s4;
-}
-function chartGroups(cless = false) {
-  if (!cless) return CHART_GROUPS;
-  return CHART_GROUPS.map(
-    (g2) => g2.id === "integrazione" ? { id: "puffer", title: "Puffer", series: [on(S3.boilerTop), on(S3.boilerBottom), on(S3.puffer), on(S3.integIn), on(S3.integOut)].map(clessSeries) } : { ...g2, series: g2.series.map(clessSeries) }
-  );
+function chartGroups() {
+  return CHART_GROUPS;
 }
 var ROOM_COLORS = ["#f97316", "#22c55e", "#a855f7", "#ec4899", "#0ea5e9", "#14b8a6", "#eab308", "#ef4444"];
 function lighten(hex, amount) {
@@ -2650,8 +2555,8 @@ function roomsGroup(rooms, focus) {
   });
   return { id: "stanze", title: "Stanze", series };
 }
-function allSeries(cless = false) {
-  return Object.values(S3).filter((s4) => !(cless && s4.id === "integW")).map((s4) => ({ ...cless ? clessSeries(s4) : s4, on: ["puffer", "boilerTop", "stoveWater"].includes(s4.id) }));
+function allSeries() {
+  return Object.values(S3).map((s4) => ({ ...s4, on: ["puffer", "boilerTop", "stoveWater"].includes(s4.id) }));
 }
 var RANGES = [
   { id: "6h", label: "6 h", hours: 6 },
@@ -2675,7 +2580,7 @@ var PLOT_H = 210;
 var MT = 10;
 var LABELS_H = 22;
 var STRIP_H = 12;
-var libero = (cless) => ({ id: "libero", title: "Confronto libero", normalized: true, series: allSeries(cless) });
+var libero = () => ({ id: "libero", title: "Confronto libero", normalized: true, series: allSeries() });
 var ImpiantoChartsDialog = class extends i4 {
   constructor() {
     super(...arguments);
@@ -2735,14 +2640,9 @@ var ImpiantoChartsDialog = class extends i4 {
     const groups = this._groups();
     return groups.find((g2) => g2.id === this._group) ?? groups[0];
   }
-  /** col modo CLESS acceso i nomi delle sonde dell'accumulo sono quelli del puffer */
-  _cless() {
-    return this.hass?.states[this.entities?.cless_mode]?.state === "on";
-  }
   _groups() {
-    const c4 = this._cless();
     const stanze = this.rooms?.length ? [roomsGroup(this.rooms, this.focusRoom)] : [];
-    return [...chartGroups(c4), ...stanze, libero(c4)];
+    return [...chartGroups(), ...stanze, libero()];
   }
   _entityOf(def) {
     const room = roomEntityOf(this.rooms, def.entityKey);
@@ -3511,7 +3411,7 @@ var ImpiantoRoomsCard = class extends i4 {
     if (this._dialog) return;
     const d3 = document.createElement("impianto-charts-dialog");
     d3.hass = this.hass;
-    d3.entities = { stove_state: this._config.stove_state ?? "sensor.casale_stato", cless_mode: "input_boolean.impianto_modo_cless" };
+    d3.entities = { stove_state: this._config.stove_state ?? "sensor.casale_stato" };
     d3.rooms = this._rooms;
     d3.focusRoom = roomId;
     d3.addEventListener("closed", () => {
@@ -5361,7 +5261,6 @@ function generalValues(config) {
   return {
     title: typeof config.title === "string" ? config.title : "",
     layout: config.layout === "split" ? "split" : "classic",
-    boiler: config.boiler === "short" ? "short" : "full",
     color: typeof config.color === "string" && config.color !== "none" ? config.color : "",
     show_boiler: inShow("boiler"),
     show_caldaia: inShow("caldaia"),
@@ -5385,8 +5284,6 @@ function applyGeneral(config, v2) {
   else delete next.title;
   if (v2.layout === "split") next.layout = "split";
   else delete next.layout;
-  if (v2.boiler === "short") next.boiler = "short";
-  else delete next.boiler;
   const color = v2.color.trim();
   if (color && color !== "none") next.color = color;
   else delete next.color;
@@ -5506,7 +5403,6 @@ var DEFAULT_ENTITIES = {
   boiler_bottom: "sensor.boiler_solare_basso_stimato",
   solar_power: "sensor.solare_termico_potenza",
   heating_power: "sensor.termosifoni_potenza",
-  cless_mode: "input_boolean.impianto_modo_cless",
   collector_temp: "sensor.solare_collettore",
   puffer: "sensor.casale_temperatura_boiler",
   stove_state: "sensor.casale_stato",
@@ -5528,24 +5424,11 @@ var DEFAULT_ENTITIES = {
   starts_yesterday: "sensor.caldaia_accensioni_ieri",
   standby_today: "sensor.caldaia_stand_by_oggi",
   work_hours_today: "sensor.caldaia_ore_in_lavoro_oggi",
-  request_acs: "binary_sensor.caldaia_richiesta_acs",
   request_heating: "binary_sensor.caldaia_richiesta_riscaldamento",
-  consent: "binary_sensor.caldaia_consenso_suggerito",
-  eta: "sensor.caldaia_acqua_pronta_tra",
-  boost_state: "sensor.caldaia_accensione_rapida_stato",
-  boost_start_script: "script.caldaia_accensione_rapida",
-  boost_cancel_script: "script.caldaia_accensione_rapida_annulla",
-  guard: "input_boolean.caldaia_salvaguardia_attiva",
-  guard_flag: "input_boolean.caldaia_salvaguardia_ha_spento",
   pellet_reserve: "binary_sensor.casale_riserva_legna",
   pellet_empty: "binary_sensor.garage_casale_pellet_vuoto",
   pellet_open: "binary_sensor.garage_casale_serbatoio_pellet_aperto",
-  integration_pump: "binary_sensor.caldaia_pompa_integrazione_attiva",
   collector_pump: "binary_sensor.caldaia_pompa_collettore_attiva",
-  integration_power: "sensor.garage_bs_pompa_integrazione_potenza",
-  integration_call: "binary_sensor.garage_bs_pompa_integrazione_ingresso_0",
-  integration_block_enabled: "input_boolean.caldaia_integrazione_blocco_attivo",
-  integration_block_wanted: "binary_sensor.caldaia_integrazione_inutile",
   collector_power: "sensor.garage_centralina_solare_pompe_potenza",
   pellet_today: "sensor.caldaia_pellet_oggi",
   pellet_week: "sensor.caldaia_pellet_settimana",
@@ -5591,20 +5474,17 @@ var DEFAULT_ENTITIES = {
 var ENTITY_GROUPS = [
   {
     id: "accumulo",
-    title: "Boiler solare / puffer",
+    title: "Accumulo CLESS",
     icon: "mdi:water-boiler",
     items: [
       { key: "boiler_top", label: "Temperatura alta (S3)" },
       { key: "boiler_bottom", label: "Temperatura bassa (S2)" },
-      { key: "outlet", label: "Acqua in uscita (facoltativa)" },
-      { key: "puffer", label: "Puffer / S. BOILER della caldaia" },
-      { key: "puffer_effective", label: "Puffer: temperatura effettiva" },
-      { key: "coil_integ_in", label: "Puffer: pozzetto c (generatore)" },
-      { key: "coil_integ_out", label: "Puffer: pozzetto b (minima riscaldamento)" },
-      { key: "puffer_left_b", label: "CLESS: pozzetto b lato riscaldamento (sonda della caldaia)" },
-      { key: "puffer_left_c", label: "CLESS: pozzetto c lato riscaldamento (sonda della caldaia)" },
-      { key: "cless_mode", label: "Interruttore \xABaccumulo CLESS\xBB" },
-      { key: "eta", label: "Acqua pronta tra (minuti)" }
+      { key: "puffer", label: "S. BOILER della caldaia (acqua calda, a)" },
+      { key: "puffer_effective", label: "S. BOILER: temperatura effettiva" },
+      { key: "coil_integ_in", label: "Pozzetto c lato caldaia (generatore)" },
+      { key: "coil_integ_out", label: "Pozzetto b lato caldaia (minima riscaldamento)" },
+      { key: "puffer_left_b", label: "Pozzetto b lato riscaldamento (sonda della caldaia)" },
+      { key: "puffer_left_c", label: "Pozzetto c lato riscaldamento (sonda della caldaia)" }
     ]
   },
   {
@@ -5649,17 +5529,12 @@ var ENTITY_GROUPS = [
   },
   {
     id: "richieste",
-    title: "Richieste, accensione rapida e conteggi",
+    title: "Richieste e conteggi",
     icon: "mdi:counter",
     items: [
-      { key: "request_acs", label: "Richiesta acqua calda" },
       { key: "request_heating", label: "Richiesta riscaldamento" },
-      { key: "consent", label: "Consenso suggerito" },
       { key: "thermo_mode", label: "Termostato: modalit\xE0" },
       { key: "heat_call", label: "Termostato: sta scaldando" },
-      { key: "boost_state", label: "Accensione rapida: stato" },
-      { key: "boost_start_script", label: "Accensione rapida: script di avvio" },
-      { key: "boost_cancel_script", label: "Accensione rapida: script di annullamento" },
       { key: "starts_today", label: "Accensioni oggi" },
       { key: "starts_yesterday", label: "Accensioni ieri" },
       { key: "standby_today", label: "Stand-by oggi" },
@@ -5714,20 +5589,6 @@ var ENTITY_GROUPS = [
       { key: "horizon_elevation", label: "Elevazione dell'orizzonte" },
       { key: "sun", label: "Sole (sun.sun)" }
     ]
-  },
-  {
-    id: "vecchio",
-    title: "Vecchio impianto (prima del CLESS)",
-    icon: "mdi:archive-outline",
-    items: [
-      { key: "integration_pump", label: "Pompa di integrazione in funzione" },
-      { key: "integration_power", label: "Pompa di integrazione: potenza" },
-      { key: "integration_call", label: "Pompa di integrazione: chiamata dell'Elios" },
-      { key: "integration_block_enabled", label: "Blocco della pompa: interruttore" },
-      { key: "integration_block_wanted", label: "Blocco della pompa: richiesto" },
-      { key: "guard", label: "Salvaguardia: interruttore" },
-      { key: "guard_flag", label: "Salvaguardia: ha spento" }
-    ]
   }
 ];
 function overrides(config) {
@@ -5774,9 +5635,8 @@ var TAG9 = "impianto-overview-card-editor";
 var LABELS = {
   title: "Titolo",
   layout: "Disposizione",
-  boiler: "Disegno del boiler",
   color: "Colore della scheda",
-  show_boiler: "Boiler solare / puffer",
+  show_boiler: "Accumulo CLESS",
   show_caldaia: "Caldaia a pellet",
   show_stufa: "Stufa a pellet",
   show_termostato: "Termostato ambiente",
@@ -5797,8 +5657,7 @@ var LABELS = {
   target_entity: "Termostato di riferimento"
 };
 var HELP = {
-  layout: "Affiancata: boiler, caldaia e stufa in colonne, termostato e stanze sotto a tutta larghezza.",
-  boiler: "Il boiler corto si usa solo con la disposizione affiancata.",
+  layout: "Affiancata: accumulo, caldaia e stufa in colonne, termostato e stanze sotto a tutta larghezza.",
   color: "Tinge lo sfondo e il bordo della scheda, come un blocco colorato della plancia; i pannelli interni restano come sono. Nessuno lascia l'aspetto del tema.",
   show_stufa: "Serve l'integrazione \xABImpianto di riscaldamento\xBB con la stufa configurata.",
   btn_settings: "Le preferenze di funzionamento (set boiler, stagione, soglie, assenza) restano l\xEC.",
@@ -5809,9 +5668,8 @@ var GENERAL_SCHEMA = [
   { name: "title", selector: { text: {} } },
   {
     name: "layout",
-    selector: { select: { mode: "dropdown", options: [{ value: "classic", label: "Classica: boiler a sinistra, il resto a destra" }, { value: "split", label: "Affiancata: colonne, termostato e stanze sotto" }] } }
+    selector: { select: { mode: "dropdown", options: [{ value: "classic", label: "Classica: accumulo a sinistra, il resto a destra" }, { value: "split", label: "Affiancata: colonne, termostato e stanze sotto" }] } }
   },
-  { name: "boiler", selector: { select: { mode: "dropdown", options: [{ value: "full", label: "Intero" }, { value: "short", label: "Corto" }] } } },
   { name: "color", selector: { ui_color: { include_none: true } } },
   {
     name: "cosa",
@@ -6203,7 +6061,7 @@ function stoveLine(i5) {
     };
   }
   if (raw === "ECO STOP") {
-    const dove = i5.setBoiler !== null ? ` Riparte quando ${i5.cless ? "la sonda S. BOILER dell'accumulo" : "il puffer"} scende a circa ${fmt(i5.setBoiler - RESTART_BELOW_SETPOINT)} \xB0C${i5.puffer !== null ? ` (ora ${fmt(i5.puffer)} \xB0C)` : ""}.` : "";
+    const dove = i5.setBoiler !== null ? ` Riparte quando la sonda S. BOILER dell'accumulo scende a circa ${fmt(i5.setBoiler - RESTART_BELOW_SETPOINT)} \xB0C${i5.puffer !== null ? ` (ora ${fmt(i5.puffer)} \xB0C)` : ""}.` : "";
     return { icon: "mdi:pause-circle-outline", text: `Caldaia ferma in ECO STOP: l'acqua ha raggiunto la temperatura.${dove}`, tone: "info" };
   }
   if (look === "work")
@@ -6223,34 +6081,19 @@ function whyOffLine(i5) {
   const raw = (i5.stoveState ?? "").trim().toUpperCase();
   if (!OFF_STATES.includes(raw) || raw === "UNAVAILABLE" || raw === "UNKNOWN" || raw === "") return null;
   if (i5.awayFlag) return { icon: "mdi:home-off", text: "\xC8 spenta perch\xE9 nessuno era in casa: riparte al rientro se c'\xE8 un programma attivo.", tone: "info" };
-  if (i5.guardFlag)
-    return { icon: "mdi:shield-check", text: "Ho annullato una partenza inutile: il boiler aveva gi\xE0 abbastanza docce e il termostato non chiedeva calore.", tone: "info" };
-  if (i5.boostActive) return null;
-  if (i5.cless && i5.cronoOn === false)
-    return { icon: "mdi:fire-alert", text: "Caldaia spenta: con il CLESS dovrebbe restare sempre accesa per produrre l'acqua calda.", tone: "warn" };
   if (i5.cronoOn === false)
-    return { icon: "mdi:palm-tree", text: "Cronotermostato disattivato (vacanza): non parte da sola.", tone: "info" };
+    return { icon: "mdi:fire-alert", text: "Caldaia spenta: con il CLESS dovrebbe restare sempre accesa per produrre l'acqua calda.", tone: "warn" };
   if (i5.cronoOn && i5.programActive === false)
     return { icon: "mdi:calendar-clock", text: "Fuori dalle fasce del cronotermostato: riparte al prossimo programma.", tone: "info" };
   if (i5.cronoOn && i5.programActive)
     return { icon: "mdi:calendar-check", text: "C'\xE8 un programma attivo: la caldaia dovrebbe partire da sola.", tone: "info" };
   return null;
 }
-function pumpLine(i5) {
-  if (i5.cless) return null;
-  const p3 = i5.puffer !== null ? `${fmt(i5.puffer)} \xB0C` : "\u2013";
-  const b3 = i5.boilerTop !== null ? `${fmt(i5.boilerTop)} \xB0C` : "\u2013";
-  if (i5.integrationPump === "running")
-    return { icon: "mdi:pump", text: `Pompa di integrazione accesa: porta il calore del puffer (${p3}) al boiler (${b3}).`, tone: "ok" };
-  if (i5.integrationPump === "blocked")
-    return { icon: "mdi:pump-off", text: `Pompa di integrazione ferma: il puffer (${p3}) non \xE8 abbastanza pi\xF9 caldo del boiler (${b3}).`, tone: "info" };
-  return null;
-}
 function solarLine(i5) {
   if (i5.collectorPumpOn === true)
     return {
       icon: "mdi:solar-power",
-      text: `Il solare sta scaldando ${i5.cless ? "l'accumulo" : "il boiler"}${i5.collector !== null ? ` (collettore a ${fmt(i5.collector)} \xB0C)` : ""}.`,
+      text: `Il solare sta scaldando l'accumulo${i5.collector !== null ? ` (collettore a ${fmt(i5.collector)} \xB0C)` : ""}.`,
       tone: "ok"
     };
   if (i5.collectorPumpOn === false && i5.collector !== null)
@@ -6300,12 +6143,7 @@ function summarize2(i5) {
   if (i5.pelletEmpty) lines.push({ icon: "mdi:grain", text: "Pellet esaurito: ricarica il serbatoio.", tone: "bad" });
   else if (i5.pelletReserve) lines.push({ icon: "mdi:grain", text: "Il pellet sta per finire.", tone: "warn" });
   lines.push(stoveLine(i5));
-  for (const l3 of [whyOffLine(i5), pumpLine(i5), solarLine(i5), sunLine(i5), awayLine(i5)]) if (l3) lines.push(l3);
-  if (i5.etaMinutes !== null) {
-    lines.push(
-      i5.etaMinutes > 0 ? { icon: "mdi:water-boiler", text: `L'acqua calda sar\xE0 pronta tra circa ${fmt(i5.etaMinutes)} min.`, tone: "info" } : { icon: "mdi:water-boiler", text: "L'acqua calda \xE8 gi\xE0 a temperatura d'uso.", tone: "ok" }
-    );
-  }
+  for (const l3 of [whyOffLine(i5), solarLine(i5), sunLine(i5), awayLine(i5)]) if (l3) lines.push(l3);
   return lines;
 }
 
@@ -6359,12 +6197,6 @@ var DEFAULT_MODEL_ENTITIES = {
   zone_min: "input_number.boiler_solare_t_minima_zona"
 };
 var FLAME_PATH = "M0,-100 C10,-70 45,-50 45,-15 C45,12 25,25 0,25 C-25,25 -45,12 -45,-15 C-45,-32 -35,-45 -25,-58 C-22,-40 -12,-32 -6,-34 C-14,-60 -8,-82 0,-100 Z";
-var COIL_INTEGRATION = "M238 200 H398 M398 200 q14 12 0 24 H238 q-14 12 0 24 H398 q14 12 0 24 H238";
-var COIL_SOLAR = "M238 560 H398 M398 560 q14 12 0 24 H238 q-14 12 0 24 H398 q14 12 0 24 H238 q-14 12 0 24 H398";
-var COIL_INTEGRATION_SHORT = "M238 200 H398 M398 200 q14 12 0 24 H238";
-var COIL_SOLAR_SHORT = "M238 512 H398 M398 512 q14 12 0 24 H238";
-var SHORT_D1 = 48;
-var SHORT_D2 = 72;
 var HOPPER_FILL = {
   ok: "#15803d",
   riserva: "#d97706",
@@ -6523,21 +6355,6 @@ var ImpiantoOverviewCard = class extends i4 {
       () => void this.hass.callService("script", "turn_on", { entity_id: script })
     );
   }
-  /** Accensione rapida (o suo annullamento): chiede conferma in una finestra. */
-  _press() {
-    const model = boostButton(this._s(this._e.boost_state), false);
-    if (model.action === "none") return;
-    const script = model.action === "go" ? this._e.boost_start_script : this._e.boost_cancel_script;
-    const run = () => void this.hass.callService("script", "turn_on", { entity_id: script });
-    if (model.action === "go") {
-      const eta = this.hass.states[this._e.eta] ? this._n(this._e.eta) : null;
-      const lines = ["La caldaia si accende subito, anche fuori programma, e si spegne da sola quando l'acqua \xE8 calda."];
-      if (eta !== null && eta > 0) lines.push(`Acqua calda stimata tra circa ${etaText(eta)}.`);
-      this._ask("Avviare la caldaia?", lines, "Avvia", false, run);
-    } else {
-      this._ask("Spegnere la caldaia?", ["Annulla l'accensione rapida e spegne la caldaia."], "Spegni", true, run);
-    }
-  }
   setConfig(config) {
     if (!config || typeof config !== "object") throw new Error("impianto-overview-card: configurazione non valida");
     this._config = config;
@@ -6587,44 +6404,27 @@ var ImpiantoOverviewCard = class extends i4 {
       mainsTemp: this._val(m2.mains_temp, DEFAULT_MODEL_ENTITIES.mains_temp) ?? DEFAULT_MODEL.mainsTemp,
       showerVolume: this._val(m2.shower_volume) ?? DEFAULT_MODEL.showerVolume,
       showerTemp: this._val(m2.shower_temp) ?? DEFAULT_MODEL.showerTemp,
-      // col CLESS le docce si contano sopra la temperatura minima della zona (la serpentina non scende sotto)
-      coilMin: this._cless() ? this._val(void 0, DEFAULT_MODEL_ENTITIES.zone_min) ?? 43 : null
+      // le docce si contano sopra la temperatura minima della zona (la serpentina non scende sotto)
+      coilMin: this._val(void 0, DEFAULT_MODEL_ENTITIES.zone_min) ?? 43
     };
   }
   _yes(id) {
     const s4 = this._s(id);
     return s4 === "on" ? true : s4 === "off" ? false : null;
   }
-  // ---- boiler solare + puffer (SVG) ---------------------------------------
+  // ---- accumulo CLESS (SVG) -------------------------------------------------
   _renderBoiler() {
     const e5 = this._e;
-    const cless = this._cless();
     const m2 = this._model();
     const top = this._n(e5.boiler_top);
     const bottom = this._n(e5.boiler_bottom);
-    const outlet = this._n(e5.outlet) ?? top;
-    const showers = cless ? showersFromZones([top, this._n(e5.puffer), this._n(e5.coil_integ_out), this._n(e5.coil_integ_in)], m2) : showersEstimate(top, bottom, m2);
-    const pufferId = this.hass.states[e5.puffer_effective] ? e5.puffer_effective : e5.puffer;
-    const puffer = this._n(pufferId);
-    const pufferEstimated = this.hass.states[pufferId]?.attributes?.fonte === "sonda pozzetto";
+    const showers = showersFromZones([top, this._n(e5.puffer), this._n(e5.coil_integ_out), this._n(e5.coil_integ_in)], m2);
     const solarKw = this._n(e5.solar_power);
     const collector = this._n(e5.collector_temp);
     const cTop = tempColor(top);
     const cBot = tempColor(bottom);
     const cMid = tempColor(top !== null && bottom !== null ? m2.topShare * top + (1 - m2.topShare) * bottom : top ?? bottom);
-    const cPuf = tempColor(puffer);
-    const midAt = `${Math.round(m2.topShare * 100)}%`;
-    const eta = this._n(e5.eta);
-    const integrationPill = integrationPumpPill(
-      this._yes(e5.integration_pump),
-      this._yes(e5.integration_call),
-      this._yes(e5.integration_block_enabled),
-      this._yes(e5.integration_block_wanted),
-      this._n(e5.integration_power)
-    );
-    const collectorPill = collectorPumpPill(this._yes(e5.collector_pump), this._n(e5.collector_power));
-    const pumpOn = integrationPill.key === "running";
-    const collectorOn = collectorPill.key === "running";
+    const collectorOn = this._yes(e5.collector_pump) === true;
     const panel = panelModel(
       this._yes(e5.collector_pump),
       this._n(e5.coil_solar_in),
@@ -6638,57 +6438,19 @@ var ImpiantoOverviewCard = class extends i4 {
     const integIn = this._n(e5.coil_integ_in);
     const integOut = this._n(e5.coil_integ_out);
     const thermo = this.hass.states[e5.thermo_mode]?.attributes ?? {};
-    const btn = boostButton(this._s(e5.boost_state), false);
-    const btnH = cless ? 0 : btn.sub ? 78 : 64;
-    const short = this._config.layout === "split" && this._config.boiler === "short" && this._wide && !this._narrow;
     const fs = this._config.layout === "split" && this._wide && !this._narrow ? 1.22 : 1;
-    const d1 = short ? SHORT_D1 : 0;
-    const d12 = short ? SHORT_D1 + SHORT_D2 : 0;
-    const coilI = short ? COIL_INTEGRATION_SHORT : COIL_INTEGRATION;
-    const coilS = short ? COIL_SOLAR_SHORT : COIL_SOLAR;
-    const vh = cless ? 772 : 840;
-    const viewBox = this._narrow ? `0 0 640 ${vh}` : `0 0 700 ${vh - d12}`;
-    const s2y = cless ? 614 : short ? 536 : 640;
-    const kwy = cless ? 530 : short ? 616 : 728;
-    const panIn = short ? "M598 440 H520 V512 H440" : cless ? "M536 548 H456" : "M598 500 H520 V560 H440";
-    const panOut = short ? "M440 536 H548 V492 H598" : cless ? "M456 636 H532" : "M440 656 H548 V552 H598";
+    const viewBox = this._narrow ? "0 0 640 772" : "0 0 700 772";
+    const s2y = 614;
+    const panIn = "M536 548 H456";
+    const panOut = "M456 636 H532";
     return b2`
-      <svg class=${this._narrow ? "boiler narrow" : "boiler"} viewBox=${viewBox} role="img" aria-label=${cless ? "Accumulo CLESS" : "Boiler solare"}>
-        <defs>
-          <linearGradient id="acqua" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color=${cTop} />
-            <stop offset=${midAt} stop-color=${cMid} />
-            <stop offset="1" stop-color=${cBot} />
-          </linearGradient>
-          <linearGradient id="puffer" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color=${cPuf} />
-            <stop offset="1" stop-color=${tempColor(puffer !== null ? puffer - 12 : null)} />
-          </linearGradient>
-          <linearGradient id="iso" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" style="stop-color:var(--divider-color)" />
-            <stop offset="0.5" style="stop-color:var(--secondary-background-color)" />
-            <stop offset="1" style="stop-color:var(--divider-color)" />
-          </linearGradient>
-          <linearGradient id="lucido" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0" stop-color="#fff" stop-opacity="0.28" />
-            <stop offset="0.35" stop-color="#fff" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-
+      <svg class=${this._narrow ? "boiler narrow" : "boiler"} viewBox=${viewBox} role="img" aria-label="Accumulo CLESS">
         <!-- tubi -->
-        <path d=${cless ? "M305 108 V50 H522" : "M420 135 H520 V95"} class="pipe hot" />
-        <path d=${cless ? "M335 108 V72 H522" : `M420 ${745 - d12} H520 V${775 - d12}`} class="pipe cold" />
-        ${cless ? A : w`<g class="pufgroup">
-          <path d="M440 208 H575" class="pipe hot thin" />
-          <path d="M440 ${short ? 236 : 268} H520 V315 H575" class="pipe warm thin" />
-          <path d="M685 215 H700" class="pipe hot thin" />
-          <path d="M685 300 H700" class="pipe warm thin" />
-          <text x="452" y="198" class="tv">${integIn !== null ? `${fmt(integIn, 1)} \xB0C` : ""}</text>
-          <text x="452" y=${short ? 228 : 260} class="tv">${integOut !== null ? `${fmt(integOut, 1)} \xB0C` : ""}</text>
-        </g>`}
+        <path d="M305 108 V50 H522" class="pipe hot" />
+        <path d="M335 108 V72 H522" class="pipe cold" />
 
-        <!-- boiler -->
-        ${cless ? this._clessSection({
+        <!-- accumulo -->
+        ${this._clessSection({
       cTop,
       cMid,
       cBot,
@@ -6703,109 +6465,45 @@ var ImpiantoOverviewCard = class extends i4 {
       showers,
       solarKw,
       heatingKw: this._n(e5.heating_power)
-    }) : w`
-        <rect x="200" y="100" width="240" height=${660 - d12} rx="52" fill="url(#iso)" class="outline" />
-        <rect x="222" y="122" width="196" height=${616 - d12} rx="38" fill="url(#acqua)" />
-        <g class="coil">
-          ${cless ? A : w`<path d=${coilI} stroke="#7c3aed" />`}
-          <path d=${coilS} stroke="#15803d" />
-        </g>
-        ${pumpOn && !cless ? w`<path d=${coilI} class="coilflow" />` : A}
-        ${collectorOn ? w`<path d=${coilS} class="coilflow" />` : A}
-        <rect x="246" y="150" width="160" height="26" rx="13" class="pill" />
-        <text x="326" y="168" class="s14 b" text-anchor="middle" fill=${cless ? "#fb923c" : "#a78bfa"}>${cless ? "Caldaia (ACS)" : "Integrazione (caldaia)"}</text>
-        ${integrationPill.key === "idle" || cless ? A : w`<rect x="244" y=${284 - d1} width="164" height="22" rx="11" class="pill" /><circle cx="260" cy=${295 - d1} r="4.5" fill=${integrationPill.key === "blocked" ? "#f59e0b" : "#22c55e"} class=${integrationPill.key === "blocked" ? "" : "pulse"} /><text x="336" y=${299.5 - d1} class="s13 b" text-anchor="middle" fill=${integrationPill.key === "blocked" ? "#f59e0b" : "#22c55e"}>${integrationPill.label}</text>`}
-        ${collectorOn ? w`<rect x="250" y=${676 - d12} width="152" height="22" rx="11" class="pill" /><circle cx="266" cy=${687 - d12} r="4.5" fill="#22c55e" class="pulse" /><text x="334" y=${691.5 - d12} class="s13 b" text-anchor="middle" fill="#22c55e">${collectorPill.label}</text>` : A}
-        <rect x="266" y=${522 - d1} width="120" height="26" rx="13" class="pill" />
-        <text x="326" y=${540 - d1} class="s14 b" text-anchor="middle" fill="#4ade80">Solare</text>
-        <rect x="222" y="122" width="196" height=${616 - d12} rx="38" fill="url(#lucido)" />
-
-        <!-- scheda centrale -->
-        <rect x="236" y=${338 - d1} width="168" height="176" rx="22" class="pill big" />
-        <text x="320" y=${372 - d1} class="t2 s14" text-anchor="middle">Uscita acqua calda</text>
-        <text x="320" y=${434 - d1} class="t1 b" font-size="50" text-anchor="middle">${fmt(outlet, 1)}<tspan font-size="24" dy="-16"> °C</tspan></text>
-        <line x1="262" y1=${456 - d1} x2="378" y2=${456 - d1} class="sep" />
-        <text x="320" y=${490 - d1} class="t1 b" font-size="22" text-anchor="middle">${showers === null ? "(\u2013)" : `(\u2248 ${showers} ${showers === 1 ? "doccia" : "docce"})`}</text>
-        `}
+    })}
 
         <!-- sonde -->
         <circle cx="222" cy="168" r="8" class="probe" />
-        ${cless ? w`<polyline points="150,128 184,128 214,168" class="lead" fill="none" />
+        <polyline points="150,128 184,128 214,168" class="lead" fill="none" />
         <rect x="14" y="96" width="136" height="64" rx="14" class="card hi" />
         <text x="82" y="116" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Alto (S3)</text>
-        <text x="82" y="148" class="b" font-size=${Math.round(26 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>` : w`<line x1="214" y1="168" x2="150" y2="168" class="lead" />
-        <rect x="14" y="132" width="136" height="72" rx="14" class="card hi" />
-        <text x="82" y="154" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Alto (S3)</text>
-        <text x="82" y="190" class="b" font-size=${Math.round(27 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>`}
+        <text x="82" y="148" class="b" font-size=${Math.round(26 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>
 
-        <circle cx="222" cy=${(cless ? 650 : 676) - d12} r="8" class="probe" />
-        <line x1="214" y1=${(cless ? 650 : 676) - d12} x2="150" y2=${(cless ? 650 : 676) - d12} class="lead" />
+        <circle cx="222" cy="650" r="8" class="probe" />
+        <line x1="214" y1="650" x2="150" y2="650" class="lead" />
         <rect x="14" y=${s2y} width="136" height="72" rx="14" class="card lo" />
         <text x="82" y=${s2y + 24} class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Basso (S2)</text>
         <text x="82" y=${s2y + 58} class="b" font-size=${Math.round(27 * fs)} text-anchor="middle" fill="#3b82f6">${fmt(bottom, 1)} °C</text>
 
-        <!-- stima e pulsante -->
-        ${cless ? w`<polyline points="150,214 184,214 214,280" class="lead" fill="none" />
+        <!-- acqua calda (sonda S. BOILER) e pozzetti del lato riscaldamento -->
+        <polyline points="150,214 184,214 214,280" class="lead" fill="none" />
         <circle cx="222" cy="280" r="8" class="probe" />
         <rect x="14" y="170" width="136" height="88" rx="14" class="card eta" />
         <text x="82" y="190" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">Acqua calda (a)</text>
         <text x="82" y="226" class="t1 b" font-size=${Math.round(28 * fs)} text-anchor="middle">${this._n(e5.puffer) === null ? "\u2013" : `${fmt(this._n(e5.puffer), 1)} \xB0C`}</text>
         <text x="82" y="248" class="t1 b" font-size=${Math.round(13 * fs)} text-anchor="middle">${showers === null ? "(\u2013)" : `\u2248 ${showers} ${showers === 1 ? "doccia" : "docce"}`}</text>
         ${this._clessProbeLeft("b", this._n(e5.puffer_left_b), 400, 284, 200)}
-        ${this._clessProbeLeft("c", this._n(e5.puffer_left_c), 429, 318, 180)}` : w`        <rect x="14" y="224" width="136" height="104" rx="14" class="card eta" />
-        <text x="82" y="248" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">${cless ? "Caldaia imposta a" : "Acqua pronta in"}</text>
-        <text x="82" y="292" class="t1 b" font-size=${Math.round(34 * fs)} text-anchor="middle">${cless ? this._n(e5.set_boiler) === null ? "\u2013" : `${fmt(this._n(e5.set_boiler), 0)} \xB0C` : etaText(eta)}</text>
-        <text x="82" y="314" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">${cless ? "sonda S. BOILER" : eta === 0 ? "gi\xE0 a temperatura" : eta === null ? "" : "stima media"}</text>
-        ${cless ? A : w`<g class=${btn.action === "none" ? "btn off" : "btn"} role="button" tabindex=${btn.action === "none" ? "-1" : "0"}
-          aria-label=${btn.label} @click=${() => this._press()} @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._press()}>
-          <rect x="14" y="340" width="136" height="${btn.sub ? 78 : 64}" rx="14" class="btnbg" />
-          <text x="82" y=${btn.sub ? 372 : 380} class="b" font-size=${Math.round(18 * fs)} text-anchor="middle">${btn.label}</text>
-          ${btn.sub ? w`<text x="82" y="396" class="s13" text-anchor="middle" opacity="0.85">${btn.sub}</text>` : A}
-        </g>`}
-        ${this._config.summary === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Stato dell'impianto" @click=${() => this._openInfo()}
-              @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openInfo()}>
-              <rect x="14" y=${340 + btnH + 12} width="136" height="44" rx="14" class="infobg" />
-              <circle cx="40" cy=${340 + btnH + 34} r="10" class="infoc" />
-              <text x="40" y=${340 + btnH + 39} class="b" font-size=${Math.round(14 * fs)} text-anchor="middle">i</text>
-              <text x="92" y=${340 + btnH + 40} class="b" font-size=${Math.round(17 * fs)} text-anchor="middle">Stato</text>
-            </g>`}
-        ${this._config.charts === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Grafici" @click=${() => this._openCharts()}
-              @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openCharts()}>
-              <rect x="14" y=${340 + btnH + 66} width="136" height="44" rx="14" class="infobg" />
-              <polyline points="28,${340 + btnH + 98} 35,${340 + btnH + 88} 41,${340 + btnH + 94} 51,${340 + btnH + 80}" class="infoc" />
-              <text x="102" y=${340 + btnH + 94} class="b" font-size=${Math.round(17 * fs)} text-anchor="middle">Grafici</text>
-            </g>`}`}
+        ${this._clessProbeLeft("c", this._n(e5.puffer_left_c), 429, 318, 180)}
 
-        <!-- solare (col CLESS sta a destra, sotto Stato e Grafici, insieme alla potenza del riscaldamento) -->
-        ${cless ? A : w`<rect x="14" y=${kwy} width="136" height="72" rx="14" class="card sun" />
-        <text x="82" y=${kwy + 24} class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Solare</text>
-        <text x="82" y=${kwy + 58} class="b" font-size=${Math.round(24 * fs)} text-anchor="middle" fill="#22c55e">${fmt(solarKw, 1)} kW</text>`}
-
-        <text x=${cless ? 528 : 532} y=${cless ? 46 : 80} class="b s14" fill="#ef4444">Acqua calda</text>
-        <text x=${cless ? 528 : 532} y=${cless ? 62 : 98} class="t2 s13">verso utenze</text>
-        ${cless ? w`<text x="528" y="78" class="b s14" fill="#3b82f6">Acqua fredda</text><text x="528" y="94" class="t2 s13">dalla rete</text>` : A}
-        ${cless ? A : w`<text x="532" y=${796 - d12} class="b s14" fill="#3b82f6">Acqua fredda</text>
-        <text x="532" y=${814 - d12} class="t2 s13">dalla rete</text>`}
-
-        ${cless ? A : w`<g class="pufgroup">${this._pufferShape(puffer, pufferEstimated)}</g>`}
+        <text x="528" y="46" class="b s14" fill="#ef4444">Acqua calda</text>
+        <text x="528" y="62" class="t2 s13">verso utenze</text>
+        <text x="528" y="78" class="b s14" fill="#3b82f6">Acqua fredda</text><text x="528" y="94" class="t2 s13">dalla rete</text>
 
         <!-- pannello solare e circuito del collettore -->
-        <g class=${cless ? "pannello" : "pufgroup pannello"}>
+        <g class="pannello">
           <path d=${panIn} class="pipe hot thin" />
           <path d=${panOut} class="pipe cold thin" />
           ${collectorOn ? w`<path d=${panIn} class="coilflow" /><path d=${panOut} class="coilflow" />` : A}
-          <text x="462" y=${short ? 504 : cless ? 540 : 548} class="tv">${solarIn !== null ? `${fmt(solarIn, 1)} \xB0C` : ""}</text>
-          <text x="462" y=${short ? 528 : cless ? 656 : 644} class="tv">${solarOut !== null ? `${fmt(solarOut, 1)} \xB0C` : ""}</text>
-          <g transform=${short ? "translate(0 -60)" : "translate(0 0)"}>${this._panelShape(panel, panelFill, cless)}</g>
+          <text x="462" y="540" class="tv">${solarIn !== null ? `${fmt(solarIn, 1)} \xB0C` : ""}</text>
+          <text x="462" y="656" class="tv">${solarOut !== null ? `${fmt(solarOut, 1)} \xB0C` : ""}</text>
+          <g transform="translate(0 0)">${this._panelShape(panel, panelFill)}</g>
         </g>
       </svg>
-      ${this._narrow && !cless ? w`<svg class="boiler mini" viewBox="0 0 640 330" role="img" aria-label="Puffer e pannello solare">
-            ${cless ? A : w`<g transform="translate(-480 -140)">${this._pufferShape(puffer, pufferEstimated)}</g>
-            <text x="150" y="236" class="tv">${integIn !== null ? `\u2192 ${fmt(integIn, 1)} \xB0C` : ""}</text>
-            <text x="150" y="266" class="tv">${integOut !== null ? `\u2190 ${fmt(integOut, 1)} \xB0C` : ""}</text>`}
-            <g transform="translate(-160 -420)">${this._panelShape(panel, panelFill)}</g>
-            <text x="470" y="318" class="tv" text-anchor="middle">${solarIn !== null ? `\u2192 ${fmt(solarIn, 1)} \xB0C` : ""}   ${solarOut !== null ? `\u2190 ${fmt(solarOut, 1)} \xB0C` : ""}</text>
-          </svg>` : A}
     `;
   }
   /**
@@ -6952,23 +6650,8 @@ var ImpiantoOverviewCard = class extends i4 {
       <text x="30" y=${boxY + 5} class="t2 b" font-size="13">${name}</text>
       <text x="136" y=${boxY + 6} class="t1 b" font-size="17" text-anchor="end">${value === null ? "\u2013" : `${fmt(value, 1)} \xB0C`}</text>`;
   }
-  /** Modo CLESS acceso: accumulo al posto del boiler solare e del puffer, senza pompa di integrazione ne' pulsante di accensione rapida. */
-  _cless() {
-    return this._yes(this._e.cless_mode) === true;
-  }
-  /** Il puffer da 50 litri, con le coordinate del disegno largo (al centro x = 630). */
-  _pufferShape(puffer, estimated = false) {
-    return w`
-      <text x="630" y="158" class="t1 b s15" text-anchor="middle">Puffer 50 L</text>
-      <rect x="575" y="170" width="110" height="170" rx="26" fill="url(#puffer)" class="outline" />
-      <rect x="587" y="224" width="86" height="64" rx="14" class="pill big" />
-      <text x="630" y="${estimated ? 258 : 264}" class="t1 b val" text-anchor="middle">${fmt(puffer, 0)} °C</text>
-      ${estimated ? w`<text x="630" y="279" class="t2 s13" text-anchor="middle">stima sonda</text>` : A}`;
-  }
-  /** La sagoma del pannello con i suoi testi, con le coordinate del disegno largo (al centro x = 630). */
-  /** `near`: il pannello accanto al puffer (CLESS), con le scritte sotto il ritorno del collettore. */
-  _panelShape(panel, fill, near = false) {
-    const title = w`<text x="630" y="440" class="t1 b s16" text-anchor="middle">Pannello solare</text>`;
+  /** La sagoma del pannello solare accanto al CLESS (anche su telefono): titolo, temperatura del collettore, pannello ridotto, massime. */
+  _panelShape(panel, fill) {
     const body = w`
       <polygon points="616,462 692,462 676,568 592,568" fill=${fill} class="outline panelbody" />
       <g class="panelgrid">
@@ -6977,21 +6660,13 @@ var ImpiantoOverviewCard = class extends i4 {
       </g>
       <polygon points="616,462 640,462 612,568 592,568" fill="#fff" opacity="0.16" />
       <line x1="618" y1="568" x2="612" y2="586" class="panelleg" /><line x1="666" y1="568" x2="672" y2="586" class="panelleg" />`;
-    if (near) {
-      return w`
-        <text x="560" y="474" class="t1 b s15" text-anchor="middle">Pannello solare</text>
-        <text x="560" y="502" class="t1 b" font-size="24" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 1)} \xB0C`}</text>
-        <text x="560" y="519" class="t2 s13" text-anchor="middle">${panel.caption}</text>
-        <g transform="translate(560 582) scale(0.78) translate(-642 -524)">${body}</g>
-        ${panel.maxPredicted !== null ? w`<text x="560" y="676" class="b s13" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
-        ${panel.maxToday !== null ? w`<text x="560" y="694" class="t2 s13" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
-    }
     return w`
-      ${title}${body}
-      <text x="630" y="618" class="t1 b val" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 0)} \xB0C`}</text>
-      <text x="630" y="640" class="t2 s15" text-anchor="middle">${panel.caption}</text>
-      ${panel.maxPredicted !== null ? w`<text x="630" y="668" class="b s15" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
-      ${panel.maxToday !== null ? w`<text x="630" y="690" class="t2 s15" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
+      <text x="560" y="474" class="t1 b s15" text-anchor="middle">Pannello solare</text>
+      <text x="560" y="502" class="t1 b" font-size="24" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 1)} \xB0C`}</text>
+      <text x="560" y="519" class="t2 s13" text-anchor="middle">${panel.caption}</text>
+      <g transform="translate(560 582) scale(0.78) translate(-642 -524)">${body}</g>
+      ${panel.maxPredicted !== null ? w`<text x="560" y="676" class="b s13" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
+      ${panel.maxToday !== null ? w`<text x="560" y="694" class="t2 s13" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
   }
   // ---- caldaia -----------------------------------------------------------
   _flame(cx, cy, k2, opacity = 1) {
@@ -7092,7 +6767,7 @@ var ImpiantoOverviewCard = class extends i4 {
               ${restore ? b2`<button class="restorebtn" @click=${() => this._restore()}><ha-icon icon="mdi:restore-alert"></ha-icon><span>Ripristina</span></button>` : A}
             </div>`}
         <div class="tiles">
-          ${this._tile(this._cless() ? "Sonda S. BOILER" : "Puffer 50 L", `${fmt(this._n(this.hass.states[e5.puffer_effective] ? e5.puffer_effective : e5.puffer), 1)} \xB0C${this.hass.states[e5.puffer_effective]?.attributes?.fonte === "sonda pozzetto" ? " (stima)" : ""}`, "#f59e0b")}
+          ${this._tile("Sonda S. BOILER", `${fmt(this._n(this.hass.states[e5.puffer_effective] ? e5.puffer_effective : e5.puffer), 1)} \xB0C${this.hass.states[e5.puffer_effective]?.attributes?.fonte === "sonda pozzetto" ? " (stima)" : ""}`, "#f59e0b")}
           ${this._tile("Set boiler", `${fmt(this._n(e5.set_boiler), 0)} \xB0C`)}
           ${this._tile("Set acqua", `${fmt(this._n(e5.set_water), 0)} \xB0C`)}
           ${this._tile("Potenza reale", `${fmt(this._n(e5.power), 0)} %`)}
@@ -7107,8 +6782,7 @@ var ImpiantoOverviewCard = class extends i4 {
           <button class="more" @click=${() => this._openDetails()} aria-label="Altri dati della caldaia">Altri dati ▸</button>
         </div>
         <div class="chips">
-          ${this._chip("Richiesta ACS", this._yes(e5.request_acs))} ${this._chip("Riscaldamento", this._yes(e5.request_heating))}
-          ${this._chip("Consenso suggerito", this._yes(e5.consent))}
+          ${this._chip("Riscaldamento", this._yes(e5.request_heating))}
           ${this._seasonChip()}
         </div>
         <p class="look">${LOOK_LABEL[look]}</p>
@@ -7246,14 +6920,6 @@ var ImpiantoOverviewCard = class extends i4 {
     const noAlarm = alarmRaw === "" || /^[_\-\s0]+$/.test(alarmRaw) || alarmRaw.toLowerCase() === "unknown" || alarmRaw.toLowerCase() === "unavailable";
     const pufferId = this.hass.states[e5.puffer_effective] ? e5.puffer_effective : e5.puffer;
     const awaySince = this.hass.states[e5.away]?.last_changed;
-    const pill = integrationPumpPill(
-      this._yes(e5.integration_pump),
-      this._yes(e5.integration_call),
-      this._yes(e5.integration_block_enabled),
-      this._yes(e5.integration_block_wanted),
-      this._n(e5.integration_power)
-    );
-    const eta = this.hass.states[e5.eta] ? this._n(e5.eta) : null;
     return summarize2({
       stoveState: this._s(e5.stove_state),
       alarm: noAlarm ? null : alarmRaw,
@@ -7262,16 +6928,10 @@ var ImpiantoOverviewCard = class extends i4 {
       setBoiler: this._n(e5.set_boiler),
       puffer: this._n(pufferId),
       pufferEstimated: this.hass.states[pufferId]?.attributes?.fonte === "sonda pozzetto",
-      boilerTop: this._n(e5.boiler_top),
       collector: this._n(e5.collector_temp),
-      integrationPump: pill.key,
-      cless: this._cless(),
       collectorPumpOn: this._yes(e5.collector_pump),
-      etaMinutes: this._cless() ? null : eta,
       cronoOn: this._yes(e5.crono_master),
       programActive: this._yes(e5.program_active),
-      guardFlag: this._yes(e5.guard_flag),
-      boostActive: this._s(e5.boost_state) === "attiva",
       nobodyHome: this._yes(e5.away),
       nobodyHomeMinutes: awaySince ? Math.max(0, (Date.now() - new Date(awaySince).getTime()) / 6e4) : null,
       awayEnabled: this._yes(e5.away_enabled),
@@ -7613,7 +7273,7 @@ var ImpiantoOverviewCard = class extends i4 {
       background: color-mix(in srgb, var(--ir-tint) 30%, var(--ha-card-background, var(--card-background-color, #fff)));
       border: 1px solid color-mix(in srgb, var(--ir-tint) 55%, transparent);
     }
-    /* layout split: la scheda della caldaia in versione compatta (tessere in una riga, contatori, richieste e salvaguardia piu' stretti) */
+    /* layout split: la scheda della caldaia in versione compatta (tessere in una riga, contatori e richieste piu' stretti) */
     .layout.split .stove {
       padding: 10px 12px;
       border-radius: 20px;
@@ -7730,9 +7390,6 @@ var ImpiantoOverviewCard = class extends i4 {
       max-width: 700px;
       margin: 0 auto;
     }
-    svg.narrow .pufgroup {
-      display: none;
-    }
     svg.narrow .s13 {
       font-size: 15px;
     }
@@ -7758,48 +7415,14 @@ var ImpiantoOverviewCard = class extends i4 {
     .s15 {
       font-size: 15px;
     }
-    .s16 {
-      font-size: 17px;
-    }
-    .val {
-      font-size: 26px;
-    }
     .tv {
       font-size: 17px;
       font-weight: 600;
       fill: var(--secondary-text-color);
     }
-    /* fascia sotto il boiler su telefono: puffer e pannello con scritte piu' grandi */
-    svg.mini {
-      margin-top: 4px;
-    }
-    svg.mini .s15 {
-      font-size: 21px;
-    }
-    svg.mini .s16 {
-      font-size: 23px;
-    }
-    svg.mini .val {
-      font-size: 36px;
-    }
-    svg.mini .tv {
-      font-size: 22px;
-    }
-    .sep {
-      stroke: var(--divider-color);
-      stroke-width: 2;
-    }
     .outline {
       stroke: var(--divider-color);
       stroke-width: 3;
-    }
-    .pill {
-      fill: var(--card-background-color);
-      fill-opacity: 0.9;
-    }
-    .pill.big {
-      fill-opacity: 0.94;
-      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
     }
     .card {
       fill: var(--secondary-background-color);
@@ -7823,27 +7446,6 @@ var ImpiantoOverviewCard = class extends i4 {
     }
     .btn text {
       fill: var(--text-primary-color, #fff);
-    }
-    .btn .btnbg {
-      fill: var(--primary-color, #03a9f4);
-    }
-    .btn.armed .btnbg {
-      fill: #f59e0b;
-    }
-    .btn:focus-visible .btnbg {
-      stroke: var(--primary-text-color);
-      stroke-width: 3;
-    }
-    .btn.off {
-      cursor: default;
-    }
-    .btn.off .btnbg {
-      fill: var(--secondary-background-color);
-      stroke: var(--divider-color);
-      stroke-width: 2;
-    }
-    .btn.off text {
-      fill: var(--secondary-text-color);
     }
     .btn.info .infobg {
       fill: var(--secondary-background-color);
@@ -7923,14 +7525,6 @@ var ImpiantoOverviewCard = class extends i4 {
         stroke-dashoffset: -16;
       }
     }
-    .pulse {
-      animation: pulse 1.4s ease-in-out infinite;
-    }
-    @keyframes pulse {
-      50% {
-        opacity: 0.35;
-      }
-    }
     .pumpring {
       fill: rgba(100, 116, 139, 0.12);
       stroke: #64748b;
@@ -7972,7 +7566,6 @@ var ImpiantoOverviewCard = class extends i4 {
     }
     @media (prefers-reduced-motion: reduce) {
       .coilflow,
-      .pulse,
       .pump.on .pumprotor {
         animation: none;
       }
@@ -7980,18 +7573,8 @@ var ImpiantoOverviewCard = class extends i4 {
     .pipe.hot {
       stroke: #dc2626;
     }
-    .pipe.warm {
-      stroke: #f97316;
-    }
     .pipe.cold {
       stroke: #2563eb;
-    }
-    .coil {
-      fill: none;
-      stroke-width: 5;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-      stroke-opacity: 0.9;
     }
     /* pannello caldaia */
     .stove {
@@ -9762,13 +9345,13 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.15";
+var VERSION = "0.5.16";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {
     type: "impianto-overview-card",
-    name: "Impianto: boiler solare e caldaia",
-    description: "Boiler solare con temperature alta e bassa, docce stimate, puffer e caldaia a pellet con i dati principali."
+    name: "Impianto: accumulo CLESS e caldaia",
+    description: "Accumulo CLESS con le temperature delle sonde, docce stimate, pannello solare e caldaia a pellet con i dati principali."
   },
   {
     type: "impianto-rooms-card",

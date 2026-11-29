@@ -13,7 +13,7 @@ export interface BoilerModel {
   showerTemp: number;
   /**
    * Accumulo con serpentina sanitaria (CLESS): l'acqua esce dalla serpentina piu' fredda dell'accumulo, quindi una zona conta solo
-   * da questa temperatura in su e l'energia si conta sopra di essa (non fino all'acqua di rete). Assente = boiler a serbatoio.
+   * da questa temperatura in su e l'energia si conta sopra di essa (non fino all'acqua di rete). Assente = CLESS_ZONE_MIN.
    */
   coilMin?: number | null;
 }
@@ -25,32 +25,6 @@ export const DEFAULT_MODEL: BoilerModel = {
   showerVolume: 40,
   showerTemp: 38,
 };
-
-/**
- * Stima delle docce disponibili.
- * Il serbatoio è diviso in due zone: la parte alta (quota `topShare`) alla temperatura della sonda alta,
- * il resto a quella della sonda bassa. Ogni zona sopra la temperatura della doccia fornisce
- * litri_a_temperatura_doccia = volume_zona * (T - T_rete) / (T_doccia - T_rete).
- * Le zone più fredde della doccia non contano.
- */
-export function showersEstimate(top: number | null, bottom: number | null, m: BoilerModel): number | null {
-  if (top === null) return null;
-  const span = m.showerTemp - m.mainsTemp;
-  if (span <= 0 || m.showerVolume <= 0) return null;
-  const zones: [number, number | null][] = [
-    [m.volume * m.topShare, top],
-    [m.volume * (1 - m.topShare), bottom ?? top],
-  ];
-  const floor = m.coilMin ?? null;
-  let liters = 0;
-  for (const [v, t] of zones) {
-    if (t === null) continue;
-    if (floor !== null) {
-      if (t >= Math.max(floor, m.showerTemp)) liters += (v * (t - floor)) / span;
-    } else if (t >= m.showerTemp) liters += (v * (t - m.mainsTemp)) / span;
-  }
-  return Math.floor(liters / m.showerVolume);
-}
 
 /**
  * Docce con l'accumulo CLESS: quattro zone di volume uguale, una per sonda (S3 in alto, S. BOILER, b, c in basso).
@@ -131,54 +105,6 @@ export function toNumber(state: string | undefined | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Stati del sensore "accensione rapida" (sensor.caldaia_accensione_rapida_stato). */
-export type BoostState =
-  | "pronta"
-  | "attiva"
-  | "non_serve"
-  | "puffer_caldo"
-  | "accesa"
-  | "in_attesa"
-  | "in_arresto"
-  | "allarme"
-  | "limite"
-  | "non_disponibile";
-
-export interface BoostButtonModel {
-  label: string;
-  sub: string;
-  /** go = accende, cancel = annulla l'accensione in corso, none = non cliccabile */
-  action: "go" | "cancel" | "none";
-}
-
-const BOOST_LABEL: Record<BoostState, [string, string]> = {
-  pronta: ["Avvia caldaia", ""],
-  attiva: ["Annulla", "accensione in corso"],
-  non_serve: ["Non serve", "acqua già calda"],
-  puffer_caldo: ["Puffer caldo", "il calore c'è già"],
-  accesa: ["Già accesa", "in accensione o al lavoro"],
-  in_attesa: ["In attesa", "ECO STOP: riparte da sola"],
-  in_arresto: ["In spegnimento", "riprova tra poco"],
-  allarme: ["Allarme", "caldaia bloccata"],
-  limite: ["Limite di oggi", "accensioni rapide"],
-  non_disponibile: ["Non disponibile", "mancano dati"],
-};
-
-/** Testo e comportamento del pulsante in base allo stato; `armed` = primo tocco fatto, serve la conferma. */
-export function boostButton(state: string | undefined, armed: boolean): BoostButtonModel {
-  const key = (state && state in BOOST_LABEL ? state : "non_disponibile") as BoostState;
-  const [label, sub] = BOOST_LABEL[key];
-  if (key === "pronta") return armed ? { label: "Conferma?", sub: "tocca ancora", action: "go" } : { label, sub, action: "go" };
-  if (key === "attiva") return armed ? { label: "Conferma?", sub: "annulla e spegni", action: "cancel" } : { label, sub, action: "cancel" };
-  return { label, sub, action: "none" };
-}
-
-/** Testo dei minuti stimati: 0 = non occorre scaldare. */
-export function etaText(minutes: number | null): string {
-  if (minutes === null) return "–";
-  return `${Math.round(minutes)} min`;
-}
-
 /** Stato del pellet ricavato dai segnali della caldaia (null = segnale non disponibile). */
 export type PelletKey = "ok" | "riserva" | "vuoto" | "aperto" | "nd";
 
@@ -199,49 +125,12 @@ export function pelletStatus(reserve: boolean | null, empty: boolean | null, ope
   return { key: "ok", label: "OK" };
 }
 
-/** Stato delle pompe sullo schema: in marcia (con i watt), bloccata dalla regola di Home Assistant, ferma. */
-export type PumpKey = "running" | "blocked" | "idle";
-
-export interface PumpPill {
-  key: PumpKey;
-  label: string;
-}
-
-/** Sotto questa potenza il valore non si mostra (a riposo l'Elios assorbe circa 1 W). */
-const MIN_SHOWN_W = 5;
-
-function pumpWatts(w: number | null): string {
-  return w !== null && w >= MIN_SHOWN_W ? ` · ${Math.round(w)} W` : "";
-}
-
-/**
- * Pompa di integrazione. "Bloccata" solo quando il blocco automatico è acceso, la regola lo chiede
- * (puffer non abbastanza caldo) e l'Elios sta chiamando la pompa: in quel caso la pompa è ferma per scelta.
- */
-export function integrationPumpPill(
-  running: boolean | null,
-  called: boolean | null,
-  blockEnabled: boolean | null,
-  blockWanted: boolean | null,
-  watts: number | null,
-): PumpPill {
-  if (blockEnabled === true && blockWanted === true && called === true) return { key: "blocked", label: "integrazione bloccata" };
-  if (running === true) return { key: "running", label: `integrazione${pumpWatts(watts)}` };
-  return { key: "idle", label: "integrazione" };
-}
-
 /** Circolatore della caldaia (sensore con testo ON/OFF): in marcia se non e' OFF, null se il sensore manca o non risponde. */
 export function stovePumpRunning(state: string | undefined | null): boolean | null {
   if (state === undefined || state === null) return null;
   const s = state.trim();
   if (s === "" || s === "unknown" || s === "unavailable") return null;
   return s.toUpperCase() !== "OFF";
-}
-
-/** Pompa del collettore solare (i watt sono quelli letti sull'alimentazione dell'Elios). */
-export function collectorPumpPill(running: boolean | null, watts: number | null): PumpPill {
-  if (running === true) return { key: "running", label: `collettore${pumpWatts(watts)}` };
-  return { key: "idle", label: "collettore" };
 }
 
 /** Cosa mostra la sagoma del pannello solare. */
@@ -326,7 +215,7 @@ export interface StufaButtonModel {
 
 /**
  * Pulsante di accensione manuale: segue l'interruttore (Shelly) della stufa. Il primo tocco chiede conferma
- * (come l'accensione rapida della caldaia), il secondo esegue.
+ * (come il ripristino della caldaia dopo un allarme), il secondo esegue.
  */
 export function stufaButton(switchOn: boolean | null, armed: boolean): StufaButtonModel {
   if (switchOn === null) return { label: "Interruttore non disponibile", sub: "", action: "none" };

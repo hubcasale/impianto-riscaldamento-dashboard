@@ -1,4 +1,4 @@
-"""Prova offline dei template del pacchetto caldaia_accensione_rapida.yaml con un motore Jinja e stati simulati.
+"""Prova offline dei template dei pacchetti di Home Assistant (ha-packages/) con un motore Jinja e stati simulati.
 Uso: python3 test-ha/test_templates.py   (richiede PyYAML e jinja2)"""
 import datetime as dt
 import sys
@@ -6,7 +6,7 @@ import types
 import yaml
 from jinja2 import Environment
 
-PKG = yaml.safe_load(open("ha-packages/caldaia_accensione_rapida.yaml"))
+PKG = yaml.safe_load(open("ha-packages/caldaia_contatori.yaml"))
 BOILER = yaml.safe_load(open("ha-packages/boiler_solare.yaml"))
 
 
@@ -91,71 +91,6 @@ mezz = {"switch.casale_cronotermostato_settimanale": "on", "time.casale_crono_p4
 check("programma: fino a mezzanotte, lunedi 23:50", render(prog, mezz, now=LUN.replace(hour=23, minute=50)), "True")
 check("programma: orari non disponibili", render(prog, {"switch.casale_cronotermostato_settimanale": "on"}, now=LUN.replace(hour=6)), "False")
 
-# ---------------------------------------------------------------- programma attivo o in partenza (tolleranza 3 minuti)
-tol = find("binary_sensor", "Caldaia programma attivo o in partenza")["state"]
-check("tolleranza: 3 minuti prima della partenza", render(tol, base, now=LUN.replace(hour=5, minute=27)), "True")
-check("tolleranza: 4 minuti prima, ancora no", render(tol, base, now=LUN.replace(hour=5, minute=26)), "False")
-check("tolleranza: dentro il programma", render(tol, base, now=LUN.replace(hour=6)), "True")
-check("tolleranza: mezzanotte, programma del giorno dopo", render(tol, {"switch.casale_cronotermostato_settimanale": "on", "time.casale_crono_p1_accensione": "00:10:00", "time.casale_crono_p1_spegnimento": "03:00:00", "switch.casale_crono_p1_martedi": "on"}, now=LUN.replace(hour=23, minute=58)), "False")
-check("tolleranza: mezzanotte, programma che parte alle 00:00", render(tol, {"switch.casale_cronotermostato_settimanale": "on", "time.casale_crono_p1_accensione": "00:00:00", "time.casale_crono_p1_spegnimento": "03:00:00", "switch.casale_crono_p1_martedi": "on"}, now=LUN.replace(hour=23, minute=58)), "True")
-check("tolleranza: cronotermostato spento", render(tol, off_master, now=LUN.replace(hour=5, minute=28)), "False")
-
-# ---------------------------------------------------------------- stato accensione rapida
-stato = find("sensor", "Caldaia accensione rapida stato")["state"]
-ok_states = {"sensor.casale_stato": "OFF", "sensor.boiler_solare_alto_stimato": "36.8", "sensor.casale_temperatura_boiler": "40",
-             "sensor.casale_allarme": "____", "input_number.caldaia_t_uso_acqua": "45", "input_number.caldaia_boost_t_puffer_spegni": "50",
-             "counter.caldaia_boost_oggi": "0", "input_number.caldaia_boost_max_al_giorno": "2", "input_boolean.caldaia_boost_attivo": "off"}
-def s(**kw):
-    return {**ok_states, **{k.replace("__", "."): v for k, v in kw.items()}}
-check("stato: pronta", render(stato, ok_states), "pronta")
-check("stato: attiva", render(stato, s(input_boolean__caldaia_boost_attivo="on")), "attiva")
-check("stato: non serve (46 gradi)", render(stato, s(sensor__boiler_solare_alto_stimato="46")), "non_serve")
-check("stato: non serve (esattamente 45)", render(stato, s(sensor__boiler_solare_alto_stimato="45.0")), "non_serve")
-check("stato: puffer caldo", render(stato, s(sensor__casale_temperatura_boiler="58")), "puffer_caldo")
-check("stato: limite giornaliero", render(stato, s(counter__caldaia_boost_oggi="2")), "limite")
-check("stato: sotto il limite", render(stato, s(counter__caldaia_boost_oggi="1")), "pronta")
-check("stato: ECO STOP con boiler freddo -> in attesa", render(stato, s(sensor__casale_stato="ECO STOP")), "in_attesa")
-check("stato: ECO STOP con boiler caldo -> non serve", render(stato, s(sensor__casale_stato="ECO STOP", sensor__boiler_solare_alto_stimato="58.4")), "non_serve")
-check("stato: WORK con boiler caldo -> non serve", render(stato, s(sensor__casale_stato="WORK", sensor__boiler_solare_alto_stimato="50")), "non_serve")
-check("stato: STAND BY con boiler freddo -> in attesa", render(stato, s(sensor__casale_stato="STAND BY")), "in_attesa")
-check("stato: WORK gia accesa", render(stato, s(sensor__casale_stato="WORK")), "accesa")
-check("stato: STOP in arresto", render(stato, s(sensor__casale_stato="STOP")), "in_arresto")
-check("stato: allarme", render(stato, s(sensor__casale_allarme="E12")), "allarme")
-check("stato: nessun allarme (trattini)", render(stato, s(sensor__casale_allarme="-----")), "pronta")
-check("stato: sonda non disponibile", render(stato, s(sensor__boiler_solare_alto_stimato="unavailable")), "non_disponibile")
-check("stato: caldaia non disponibile", render(stato, s(sensor__casale_stato="unavailable")), "non_disponibile")
-etich = find("sensor", "Caldaia accensione rapida stato")["attributes"]["etichetta"]
-check("etichetta: pronta", render(etich, {}, this_state="pronta"), "Avvia caldaia")
-check("etichetta: puffer caldo", render(etich, {}, this_state="puffer_caldo"), "Puffer caldo")
-motivo = find("sensor", "Caldaia accensione rapida stato")["attributes"]["motivo"]
-check("motivo: non serve", render(motivo, {}, this_state="non_serve"), "L'acqua è già a temperatura d'uso")
-
-# ---------------------------------------------------------------- acqua pronta tra
-pronta = find("sensor", "Caldaia acqua pronta tra")["state"]
-NOW = dt.datetime(2026, 10, 5, 7, 0)
-ts = lambda minuti_fa: (NOW - dt.timedelta(minutes=minuti_fa)).timestamp()
-p_base = {"sensor.boiler_solare_alto_stimato": "37", "input_number.caldaia_t_uso_acqua": "45", "sensor.caldaia_tempo_stimato_messa_in_temperatura": "35",
-          "input_boolean.caldaia_misura_acqua_in_corso": "off", "input_boolean.caldaia_boost_attivo": "off"}
-check("pronta tra: gia calda -> 0", render(pronta, {**p_base, "sensor.boiler_solare_alto_stimato": "46"}, now=NOW), "0")
-check("pronta tra: esattamente 45 -> 0", render(pronta, {**p_base, "sensor.boiler_solare_alto_stimato": "45"}, now=NOW), "0")
-check("pronta tra: da scaldare, nessuna accensione -> stima", render(pronta, p_base, now=NOW), "35")
-check("pronta tra: boost da 10 min -> 25", render(pronta, {**p_base, "input_boolean.caldaia_boost_attivo": "on"}, {("input_datetime.caldaia_boost_inizio", "timestamp"): ts(10)}, now=NOW), "25")
-check("pronta tra: boost da 50 min -> minimo 1", render(pronta, {**p_base, "input_boolean.caldaia_boost_attivo": "on"}, {("input_datetime.caldaia_boost_inizio", "timestamp"): ts(50)}, now=NOW), "1")
-check("pronta tra: misura in corso da 20 min -> 15", render(pronta, {**p_base, "input_boolean.caldaia_misura_acqua_in_corso": "on"}, {("input_datetime.caldaia_misura_acqua_avvio", "timestamp"): ts(20)}, now=NOW), "15")
-
-# ---------------------------------------------------------------- condizione di spegnimento
-auto = next(a for a in PKG["automation"] if a["id"] == "caldaia_boost_spegni")
-cond = next(c for c in auto["conditions"] if c["condition"] == "template")["value_template"]
-sp_base = {"sensor.casale_temperatura_boiler": "49", "sensor.boiler_solare_alto_stimato": "50", "input_number.caldaia_boost_max_ore": "2",
-           "input_number.caldaia_boost_t_puffer_spegni": "50", "input_number.caldaia_t_uso_acqua": "45"}
-a_ = lambda minuti: {("input_datetime.caldaia_boost_inizio", "timestamp"): ts(minuti)}
-check("spegni: puffer sotto soglia e acqua calda", render(cond, sp_base, a_(40), now=NOW), "True")
-check("spegni: puffer ancora caldo", render(cond, {**sp_base, "sensor.casale_temperatura_boiler": "62"}, a_(40), now=NOW), "False")
-check("spegni: puffer sotto soglia ma acqua fredda", render(cond, {**sp_base, "sensor.boiler_solare_alto_stimato": "40"}, a_(40), now=NOW), "False")
-check("spegni: scaduta la durata massima (2 h)", render(cond, {**sp_base, "sensor.casale_temperatura_boiler": "64", "sensor.boiler_solare_alto_stimato": "40"}, a_(121), now=NOW), "True")
-check("spegni: poco prima delle 2 h", render(cond, {**sp_base, "sensor.casale_temperatura_boiler": "64"}, a_(119), now=NOW), "False")
-check("spegni: puffer non disponibile", render(cond, {**sp_base, "sensor.casale_temperatura_boiler": "unavailable"}, a_(40), now=NOW), "False")
-
 # ---------------------------------------------------------------- correzione fissa delle sonde del boiler (lettura grezza + delta)
 alto_t = find("sensor", "Boiler solare - sonda alta (S3 corretta)", BOILER)
 basso_t = find("sensor", "Boiler solare - sonda bassa (S2 corretta)", BOILER)
@@ -170,59 +105,6 @@ check("alto: sonda normale disponibile", render(alto_t["availability"], {**par, 
 check("alto: sonda non disponibile", render(alto_t["availability"], {**par, "sensor.solare_termico_boiler_alto": "unavailable"}), "False")
 check("pacchetto boiler senza curva, scritture a mano e modello", all(k not in BOILER for k in ("script", "input_text")), True)
 check("pacchetto boiler: un solo automatismo per i valori iniziali", len(BOILER["automation"]), 1)
-
-# ---------------------------------------------------------------- pompe della centralina solare dalla potenza totale
-POMPE = yaml.safe_load(open("ha-packages/caldaia_pompe_centralina.yaml"))
-stato_p = POMPE["template"][0]["sensor"][0]["state"]
-sogl = {"input_number.centralina_pompe_w_ferme": "10", "input_number.centralina_pompe_w_collettore_max": "26", "input_number.centralina_pompe_w_entrambe_min": "55"}
-def classe(w):
-    return render(stato_p, {**sogl, "sensor.garage_centralina_solare_pompe_potenza": w})
-for w, atteso in [("3.4", "ferme"), ("9.9", "ferme"), ("10", "collettore"), ("19.6", "collettore"), ("24.4", "collettore"), ("26", "collettore"),
-                  ("33.8", "integrazione"), ("44", "integrazione"), ("54.9", "integrazione"), ("55", "entrambe"), ("63.9", "entrambe"), ("79.3", "entrambe"),
-                  ("unavailable", "non_disponibile"), ("unknown", "non_disponibile")]:
-    check(f"pompe: {w} W -> {atteso}", classe(w), atteso)
-bin_int = POMPE["template"][1]["binary_sensor"][0]["state"]
-bin_col = POMPE["template"][1]["binary_sensor"][1]["state"]
-def bs(tpl, s, prima=None):
-    return render(tpl, {"sensor.caldaia_centralina_solare_pompe_stato": s}, this_state=prima)
-check("integrazione attiva con solo integrazione", bs(bin_int, "integrazione"), "True")
-check("integrazione attiva con entrambe", bs(bin_int, "entrambe"), "True")
-check("integrazione non attiva con solo collettore", bs(bin_int, "collettore"), "False")
-check("collettore attivo con solo collettore", bs(bin_col, "collettore"), "True")
-check("collettore attivo con entrambe", bs(bin_col, "entrambe"), "True")
-check("collettore non attivo con solo integrazione", bs(bin_col, "integrazione"), "False")
-check("integrazione: dato mancante mantiene lo stato (acceso)", bs(bin_int, "non_disponibile", "on"), "True")
-check("collettore: dato mancante mantiene lo stato (spento)", bs(bin_col, "non_disponibile", "off"), "False")
-
-
-# ---- blocco e accensione forzata della pompa di integrazione
-BLOCCO = yaml.safe_load(open("ha-packages/caldaia_integrazione_blocco.yaml"))
-inutile = find("binary_sensor", "Caldaia integrazione inutile", BLOCCO)["state"]
-forzare = find("binary_sensor", "Caldaia integrazione da forzare", BLOCCO)["state"]
-def inu(p, b, prima=None, **extra):
-    st = {"sensor.puffer_temperatura_effettiva": p, "sensor.boiler_solare_alto_stimato": b,
-          "input_number.caldaia_integrazione_delta_blocco": "4", "input_number.caldaia_integrazione_delta_sblocco": "7"}
-    st.update(extra)
-    return render(inutile, st, attrs={("sensor.puffer_temperatura_effettiva", "affidabile"): True}, this_state=prima)
-def forz(p, b, inutile_state="off", prima=None, tmax="55", h="2"):
-    st = {"sensor.puffer_temperatura_effettiva": p, "sensor.boiler_solare_alto_stimato": b,
-          "binary_sensor.caldaia_integrazione_inutile": inutile_state,
-          "input_number.caldaia_integrazione_temp_max": tmax, "input_number.caldaia_integrazione_isteresi_max": h}
-    return render(forzare, st, attrs={("sensor.puffer_temperatura_effettiva", "affidabile"): True}, this_state=prima)
-check("inutile: puffer appena sopra il boiler", inu("44", "43.2"), "True")
-check("inutile: puffer molto piu caldo", inu("60", "45"), "False")
-check("inutile: isteresi, resta inutile tra 4 e 7", inu("50", "45", "on"), "True")
-check("inutile: isteresi, resta utile tra 4 e 7", inu("50", "45", "off"), "False")
-check("inutile: sopra lo sblocco torna utile", inu("53", "45", "on"), "False")
-check("inutile: letture mancanti non blocca", inu("44", "unknown"), "False")
-check("forzare: puffer caldo e boiler sotto il massimo", forz("62", "45"), "True")
-check("forzare: boiler vicino al massimo non riparte", forz("70", "54", prima="off"), "False")
-check("forzare: boiler vicino al massimo continua se gia acceso", forz("70", "54", prima="on"), "True")
-check("forzare: boiler oltre il massimo si ferma", forz("70", "56", prima="on"), "False")
-check("forzare: pompa inutile non forza", forz("46", "45", inutile_state="on"), "False")
-check("forzare: regola non disponibile non forza", forz("62", "45", inutile_state="unavailable"), "False")
-check("forzare: puffer mancante non forza", forz("unknown", "45"), "False")
-
 
 # ---- consumo di pellet (stima)
 PELLET = yaml.safe_load(open("ha-packages/caldaia_pellet.yaml"))
@@ -266,22 +148,10 @@ def _sens(name):
         for e_ in item.get("sensor", []):
             if e_["name"] == name: return e_
     raise KeyError(name)
-temp_tpl = _sens("Solare pannello temperatura")["state"]
-fonte_tpl = _sens("Solare pannello temperatura")["attributes"]["fonte"]
 max_tpl = _sens("Solare pannello massima prevista")["state"]
-def pann(pompa, ing, stima):
-    st_ = {"binary_sensor.caldaia_pompa_collettore_attiva": pompa, "sensor.solare_termico_solare_serpentina_ingresso": ing,
-           "sensor.solare_termico_t_collettore_stimata": stima}
-    return render(temp_tpl, st_), render(fonte_tpl, st_)
-check("pannello: pompa ferma usa la stima", pann("off", "33.5", "41.6")[0], "41.6")
-check("pannello: pompa in marcia usa comunque la stima (il fluido in ingresso e' piu' freddo del collettore)", pann("on", "38.9", "46.4")[0], "46.4")
-check("pannello: fonte stimata a pompa in marcia", pann("on", "38.9", "46.4")[1], "stimata")
-check("pannello: fonte stimata a pompa ferma", pann("off", "33.5", "41.6")[1], "stimata")
-check("pannello: senza stima e a pompa in marcia si usa la misura", pann("on", "33.5", "unavailable")[0], "33.5")
-check("pannello: fonte misurata solo senza stima", pann("on", "33.5", "unavailable")[1], "misurata")
 def massima(n, now_h=7.5, t0=17.0, oss=None, gobs=0.0, text=17.0, tmax=None):
     ore = [{"h": h, "oggi": True, "t": (16 + 10 * _m.sin(_m.pi * (h - 7) / 12)) if 7 < h < 19 else 16, "u": 60.0, "n": n} for h in range(7, 20)]
-    stati = {"sensor.solare_termico_t_collettore_stimata": str(t0), "sensor.solare_pannello_massima_oggi": str(oss if oss is not None else t0),
+    stati = {"sensor.solare_collettore": str(t0), "sensor.solare_pannello_massima_oggi": str(oss if oss is not None else t0),
              "sensor.solare_termico_irraggiamento_sul_piano": str(gobs), "sensor.temperatura_esterna_2_decimali": str(text),
              "input_number.solare_termico_inclinazione": "35", "input_number.solare_termico_orientamento": "180",
              "input_number.solare_termico_k": "0.07", "input_number.solare_termico_tau": "150", "input_number.solare_pannello_fattore_sereno": "1"}
@@ -328,41 +198,21 @@ out2 = eval(render(ore_tpl, {}, now=dt.datetime(2026, 10, 7, 9, 0), extra={}, th
 check("previsione: senza servizio resta l'elenco precedente (vuoto)", out2, [])
 
 
-# ---- puffer effettivo senza Internet
-EFF = find("sensor", "Puffer temperatura effettiva", BLOCCO)
-def eff(cloud, sonda="55.3", pompa="on", minuti_da=10, attesa="5"):
-    now_ = dt.datetime(2026, 10, 8, 19, 0)
-    stati = {"sensor.casale_temperatura_boiler": cloud, "sensor.locale_caldaia_solare_termico_puffer_generatore": sonda,
-             "binary_sensor.caldaia_pompa_integrazione_attiva": pompa, "input_number.caldaia_puffer_attesa_minuti": attesa,
-             "input_number.caldaia_puffer_k_sonda": "0.753", "input_number.caldaia_puffer_t_ambiente_sonda": "19.7"}
+# ---- puffer effettivo senza Internet: riserva dal regolatore solare
+EFF = find("sensor", "Puffer temperatura effettiva", yaml.safe_load(open("ha-packages/puffer_effettiva.yaml")))
+def eff(cloud, cs="55.3", minuti_da=10, attesa="5"):
+    now_ = dt.datetime(2026, 11, 29, 19, 0)
+    stati = {"sensor.casale_temperatura_boiler": cloud, "sensor.solare_termico_boiler_alto": cs, "input_number.caldaia_puffer_attesa_minuti": attesa}
     ch = {"sensor.casale_temperatura_boiler": now_ - dt.timedelta(minutes=minuti_da)}
     return (render(EFF["availability"], stati, now=now_, changed=ch), render(EFF["state"], stati, now=now_, changed=ch),
             render(EFF["attributes"]["fonte"], stati, now=now_, changed=ch), render(EFF["attributes"]["affidabile"], stati, now=now_, changed=ch))
 check("puffer: con la lettura della caldaia usa quella", eff("64.0")[1], "64.0")
 check("puffer: fonte caldaia", eff("64.0")[2], "caldaia")
 check("puffer: caldaia non disponibile da 3 minuti, si aspetta", eff("unavailable", minuti_da=3)[0], "False")
-check("puffer: caldaia non disponibile da 10 minuti, disponibile dalla sonda", eff("unavailable", minuti_da=10)[0], "True")
-check("puffer: dalla sonda nel pozzetto, senza modello", float(eff("unavailable")[1]), 55.3)
-check("puffer: fonte sonda pozzetto", eff("unavailable")[2], "sonda pozzetto")
-check("puffer: sonda con pompa in marcia e' affidabile", eff("unavailable", pompa="on")[3], "True")
-check("puffer: la sonda nel pozzetto e' affidabile anche a pompa ferma", eff("unavailable", pompa="off")[3], "True")
-check("puffer: lettura della caldaia e' sempre affidabile", eff("64.0", pompa="off")[3], "True")
-check("puffer: nessuna delle due letture", eff("unavailable", sonda="unavailable")[0], "False")
-INU = find("binary_sensor", "Caldaia integrazione inutile", BLOCCO)["state"]
-FOR = find("binary_sensor", "Caldaia integrazione da forzare", BLOCCO)["state"]
-def inu2(p, b, aff, prima=None):
-    st_ = {"sensor.puffer_temperatura_effettiva": p, "sensor.boiler_solare_alto_stimato": b,
-           "input_number.caldaia_integrazione_delta_blocco": "4", "input_number.caldaia_integrazione_delta_sblocco": "7"}
-    return render(INU, st_, attrs={("sensor.puffer_temperatura_effettiva", "affidabile"): aff}, this_state=prima)
-check("regola: puffer affidabile e freddo, blocca", inu2("44", "43", True), "True")
-check("regola: puffer non affidabile, non blocca mai", inu2("44", "43", False), "False")
-def for2(p, b, aff):
-    st_ = {"sensor.puffer_temperatura_effettiva": p, "sensor.boiler_solare_alto_stimato": b,
-           "binary_sensor.caldaia_integrazione_inutile": "off", "input_number.caldaia_integrazione_temp_max": "55",
-           "input_number.caldaia_integrazione_isteresi_max": "2"}
-    return render(FOR, st_, attrs={("sensor.puffer_temperatura_effettiva", "affidabile"): aff})
-check("regola: puffer affidabile e caldo, forza", for2("70", "45", True), "True")
-check("regola: puffer non affidabile, non forza", for2("70", "45", False), "False")
+check("puffer: caldaia non disponibile da 10 minuti, disponibile dal regolatore solare", eff("unavailable", minuti_da=10)[0], "True")
+check("puffer: dal puffer alto del CS Plus", float(eff("unavailable")[1]), 55.3)
+check("puffer: fonte regolatore solare", eff("unavailable")[2], "sonda puffer alto CS Plus")
+check("puffer: nessuna delle due letture", eff("unavailable", cs="unavailable")[0], "False")
 
 # ---------------------------------------------------------------- assenza (nessuno in casa)
 ASSENZA = yaml.safe_load(open("ha-packages/caldaia_assenza.yaml"))
@@ -457,7 +307,7 @@ ORZ = yaml.safe_load(open("ha-packages/solare_orizzonte.yaml"))
 check("orizzonte: il profilo del pacchetto coincide con il file", [float(x) for x in eval(render(ORZ["template"][0]["sensor"][0]["attributes"]["profilo"], {}))] == [float(x) for x in PROF], True)
 def massima_orz(n, attivo=True, now_h=7.5, t0=17.0, oss=17.0, profilo=PROF):
     ore = [{"h": h, "oggi": True, "t": (16 + 10 * _m.sin(_m.pi * (h - 7) / 12)) if 7 < h < 19 else 16, "u": 60.0, "n": n} for h in range(7, 20)]
-    stati = {"sensor.solare_termico_t_collettore_stimata": str(t0), "sensor.solare_pannello_massima_oggi": str(oss),
+    stati = {"sensor.solare_collettore": str(t0), "sensor.solare_pannello_massima_oggi": str(oss),
              "sensor.solare_termico_irraggiamento_sul_piano": "0", "sensor.temperatura_esterna_2_decimali": "17",
              "input_number.solare_termico_inclinazione": "22", "input_number.solare_termico_orientamento": "270",
              "input_number.solare_termico_k": "0.07", "input_number.solare_termico_tau": "150", "input_number.solare_pannello_fattore_sereno": "1",
@@ -524,108 +374,6 @@ check("orizzonte: sole a 20 gradi verso sud-ovest e' visibile", b1, "True")
 check("orizzonte: sole a 5 gradi verso 240 gradi e' dietro il terreno", sun_at(240.0, 5.0, PROF[80])[1], "False")
 check("orizzonte: sole a 2 gradi a nord e' visibile (orizzonte libero)", sun_at(0.0, 2.0, 0)[1], "True")
 check("orizzonte: azimut 359 usa l'ultimo punto del profilo (non esce dall'elenco)", float(sun_at(359.0, 10.0, 0)[0]), PROF[0])
-
-# ---------------------------------------------------------------- collettore stimato: curva a piena precisione (non ferma a gradini)
-ST = yaml.safe_load(open("ha-packages/solare_termico.yaml"))
-TR = next(t for t in ST["template"] if "triggers" in t)
-ST_SENS = {e_["name"]: e_ for e_ in TR["sensor"]}
-STIMA = ST_SENS["Solare termico T collettore stimata"]
-
-
-def passo_collettore(stato_prec, attr_prec, ta=13.0, g=0.0, el=0.0, az=180.0, fattore="1.6", gti="0", pompa="off", ing=None):
-    """Un minuto del modello: valuta le variabili del trigger in ordine, come fa Home Assistant."""
-    stati = {"sensor.temperatura_esterna_2_decimali": str(ta),
-             "sensor.esterno_e_garage_stazione_meteo_sqm_irraggiamento_solare_stimato": str(g),
-             "sensor.umidita_esterna": "40", "sensor.anemometro": "0",
-             "input_number.solare_termico_k": "0.078", "input_number.solare_termico_tau": "120",
-             "input_number.solare_termico_t_taratura": "0", "input_number.solare_termico_inclinazione": "22",
-             "input_number.solare_termico_orientamento": "270", "input_number.solare_termico_offset_fluido": "5",
-             "input_number.solare_termico_area": "3.66", "input_number.solare_termico_eta0": "0.74",
-             "input_number.solare_termico_a1": "3.82", "input_number.solare_termico_a2": "0.013",
-             "input_number.solare_termico_coeff_vento": "0.4", "input_number.solare_termico_soglia_irraggiamento": "100",
-             "sensor.solare_termico_t_collettore_stimata": stato_prec,
-             "input_number.solare_fattore_stazione": fattore,
-             "sensor.open_meteo_irraggiamento_previsto_sul_piano": gti, "binary_sensor.caldaia_pompa_collettore_attiva": pompa}
-    if ing is not None:
-        stati["sensor.solare_termico_solare_serpentina_ingresso"] = ing
-    attrs = {("sun.sun", "elevation"): el, ("sun.sun", "azimuth"): az,
-             ("sensor.solare_termico_t_collettore_stimata", "t_interna"): attr_prec}
-    ctx = {}
-    for nome, tpl in TR["variables"].items():
-        r = render(tpl, stati, attrs=attrs, extra=ctx)
-        # come il motore dei modelli di Home Assistant: numeri e True/False tornano a essere numeri e booleani
-        if r in ("True", "False"):
-            ctx[nome] = r == "True"
-            continue
-        try:
-            ctx[nome] = float(r)
-        except ValueError:
-            ctx[nome] = None if r in ("None", "") else r
-    return ctx
-
-
-# di notte (nessun sole) il sensore deve scendere verso la temperatura esterna con la sua inerzia, senza fermarsi
-stato, attr = "20.0", "20.0"
-for _ in range(240):
-    c = passo_collettore(stato, attr)
-    stato, attr = f"{c['tc']:.1f}", f"{c['tc']:.4f}"
-atteso = 13 + (20 - 13) * 2.718281828 ** (-240 / 120)
-check("collettore: dopo 4 ore al buio scende come l'esponenziale con tau 120 (non resta fermo a 20)", round(float(attr), 1), round(atteso, 1))
-check("collettore: lo stato mostrato e' il valore interno arrotondato a 0,1", STIMA["state"].strip(), "{{ tc | float | round(1) }}")
-
-# potenza e rendimento a W/m2 reali (fattore della stazione), temperatura del collettore invariata
-c16 = passo_collettore("45.0", "45.0", ta=24.0, g=300.0, el=40.0, az=240.0, fattore="1.6")
-c10 = passo_collettore("45.0", "45.0", ta=24.0, g=300.0, el=40.0, az=240.0, fattore="1.0")
-check("potenza: l'irraggiamento corretto e' il grezzo per il fattore", round(c16["gpc"], 1), round(c16["gp"] * 1.6, 1))
-check("potenza: senza fattore coincide con il grezzo", round(c10["gpc"], 1), round(c10["gp"], 1))
-rend16 = c16["eta0"] - (c16["a1"] * c16["dt"] + c16["a2"] * c16["dt"] ** 2) / c16["gpc"]
-check("potenza: il rendimento usa l'irraggiamento corretto", round(c16["eta"], 3), round(rend16, 3))
-check("potenza: kW = area x G corretto x rendimento", round(c16["potenza"], 3), round(c16["area"] * c16["gpc"] * c16["eta"] / 1000, 3))
-check("potenza: con il fattore 1,6 e' piu' alta che senza", c16["potenza"] > c10["potenza"] * 1.5, True)
-check("potenza: la temperatura del collettore non dipende dal fattore", round(c16["tc"], 3), round(c10["tc"], 3))
-check("potenza: sotto la soglia di irraggiamento (grezzo) e' zero", passo_collettore("45.0", "45.0", ta=24.0, g=40.0, el=40.0, az=240.0)["potenza"], 0.0)
-
-
-# ---------------------------------------------------------------- salvaguardia: la partenza si annulla con abbastanza docce, il puffer non conta
-SALV = yaml.safe_load(open("ha-packages/caldaia_salvaguardia.yaml"))
-_annulla = next(a for a in SALV["automation"] if a["id"] == "caldaia_salvaguardia_annulla_partenza")
-_cond = next(c["value_template"] for c in _annulla["actions"] if isinstance(c, dict) and c.get("condition") == "template")
-def annulla(docce, minimo="3", puffer="31.0"):
-    return render(_cond, {"sensor.boiler_solare_docce_disponibili": docce, "input_number.caldaia_salvaguardia_docce_min": minimo, "sensor.casale_temperatura_boiler": puffer})
-check("salvaguardia: 5 docce con minimo 3 annulla la partenza", annulla("5"), "True")
-check("salvaguardia: esattamente le docce da garantire annulla", annulla("3"), "True")
-check("salvaguardia: una doccia in meno non annulla", annulla("2"), "False")
-check("salvaguardia: minimo 4 con 3 docce non annulla", annulla("3", minimo="4"), "False")
-check("salvaguardia: il puffer non conta (caldo o freddo)", annulla("5", puffer="62") == annulla("5", puffer="25") == "True", True)
-check("salvaguardia: sensore delle docce non disponibile non annulla", annulla("unavailable"), "False")
-
-# stazione in ombra con la pompa in marcia: si usa l'irraggiamento previsto sul piano dei collettori (alla scala grezza)
-om = passo_collettore("44.0", "44.0", ta=22.6, g=30.0, el=10.0, az=245.0, gti="419", pompa="on")
-check("ombra: stazione bassa, pompa in marcia e previsione alta usano la previsione", om["ombra"], True)
-check("ombra: l'irraggiamento e' la previsione divisa per il fattore", round(om["gp"], 1), round(419 / 1.6, 1))
-sole = passo_collettore("44.0", "44.0", ta=22.6, g=30.0, el=10.0, az=245.0, gti="419", pompa="off")
-check("ombra: a pompa ferma non si corregge", sole["ombra"], False)
-check("ombra: a pompa ferma resta il valore della stazione", round(sole["gp"], 1), round(sole["g_poa"], 1))
-no_gti = passo_collettore("44.0", "44.0", ta=22.6, g=30.0, el=10.0, az=245.0, gti="0", pompa="on")
-check("ombra: senza previsione non si corregge", no_gti["ombra"], False)
-pieno = passo_collettore("44.0", "44.0", ta=22.6, g=400.0, el=30.0, az=230.0, gti="600", pompa="on")
-check("ombra: con la stazione al sole (oltre la meta' della previsione) non si corregge", pieno["ombra"], False)
-buio = passo_collettore("44.0", "44.0", ta=22.6, g=30.0, el=1.0, az=270.0, gti="419", pompa="on")
-check("ombra: con il sole sotto i 3 gradi non si corregge", buio["ombra"], False)
-check("ombra: la regime sale con la correzione (la stima non crolla)", om["tss"] > sole["tss"] + 10, True)
-check("ombra: la potenza usa l'irraggiamento previsto", om["potenza"] > 0.3, True)
-
-# pompa in marcia: il collettore sta poco sopra il fluido in ingresso alla serpentina (0,8 + 0,0134 x W/m2 sul piano)
-# stazione 128 W/m2 sul piano -> g orizzontale che da' gp = 128: si usa g_poa direttamente dal risultato
-pp = passo_collettore("31.4", "31.4", ta=23.2, g=150.0, el=30.0, az=230.0, pompa="on", ing="23.0")
-check("pompa in marcia: il collettore e' l'ingresso piu' 0,8 piu' 0,0134 per W/m2", round(pp["tc"], 2), round(23.0 + 0.8 + 0.0134 * pp["gp"], 2))
-check("pompa in marcia: a 128 W/m2 e ingresso 23,0 il valore e' circa 25,5 (lettura reale)", round(23.0 + 0.8 + 0.0134 * 128, 1), 25.5)
-check("pompa in marcia: il valore e' molto piu' basso del modello a regime", pp["tc"] < pp["tss"] - 3, True)
-pf = passo_collettore("31.4", "31.4", ta=23.2, g=150.0, el=30.0, az=230.0, pompa="off", ing="23.0")
-check("pompa ferma: resta il modello con inerzia (l'ingresso non conta)", round(pf["tc"], 2), round(31.4 + (pf["tss"] - 31.4) * (1 - 2.718281828 ** (-1 / 120)), 2))
-ps = passo_collettore("31.4", "31.4", ta=23.2, g=150.0, el=30.0, az=230.0, pompa="on", ing=None)
-check("pompa in marcia senza sonda in ingresso: si torna al modello", round(ps["tc"], 2), round(pf["tc"], 2))
-check("pompa in marcia: il valore interno segue la misura (alla fermata riparte da li')", round(pp["tc"], 1) < 31.4, True)
 
 # docce disponibili (stessa formula della scheda: zone alta e bassa, una zona conta se e' ad almeno 38 C, doccia da 40 L)
 BOI = yaml.safe_load(open("ha-packages/boiler_solare.yaml"))

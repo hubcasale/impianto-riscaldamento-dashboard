@@ -9,7 +9,6 @@ const BASE: EditorConfig = { type: "custom:impianto-overview-card" };
 test("editor: una configurazione vuota mostra tutto, senza stufa", () => {
   const v = generalValues(BASE);
   assert.equal(v.layout, "classic");
-  assert.equal(v.boiler, "full");
   assert.deepEqual([v.show_boiler, v.show_caldaia, v.show_stufa, v.show_termostato, v.show_rooms], [true, true, false, true, true]);
   assert.deepEqual([v.btn_settings, v.btn_summary, v.btn_charts, v.btn_schedule], [true, true, true, true]);
 });
@@ -53,10 +52,10 @@ test("editor: almeno una sezione resta visibile", () => {
 });
 
 test("editor: titolo, disposizione, stanze e pulsanti", () => {
-  const v = { ...generalValues(BASE), title: "  Impianto ", layout: "split" as const, boiler: "short" as const, show_rooms: false, btn_charts: false };
+  const v = { ...generalValues(BASE), title: "  Impianto ", layout: "split" as const, show_rooms: false, btn_charts: false };
   const cfg = applyGeneral(BASE, v);
-  assert.deepEqual(cfg, { ...BASE, title: "Impianto", layout: "split", boiler: "short", rooms: false, charts: false });
-  const back = applyGeneral(cfg, { ...generalValues(cfg), title: "", layout: "classic", boiler: "full", show_rooms: true, btn_charts: true });
+  assert.deepEqual(cfg, { ...BASE, title: "Impianto", layout: "split", rooms: false, charts: false });
+  const back = applyGeneral(cfg, { ...generalValues(cfg), title: "", layout: "classic", show_rooms: true, btn_charts: true });
   assert.deepEqual(back, BASE);
 });
 

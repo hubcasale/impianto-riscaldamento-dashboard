@@ -5,13 +5,9 @@
 export interface PlantEntities {
   boiler_top: string;
   boiler_bottom: string;
-  /** temperatura dell'acqua in uscita; se assente si usa la sonda alta */
-  outlet?: string;
   solar_power: string;
   /** potenza ceduta ai termosifoni (kW): portata della pompa x (mandata - ritorno) */
   heating_power: string;
-  /** acceso quando l'impianto usa l'accumulo CLESS al posto del boiler solare e del puffer da 50 L */
-  cless_mode: string;
   collector_temp: string;
   puffer: string;
   stove_state: string;
@@ -36,38 +32,16 @@ export interface PlantEntities {
   starts_yesterday: string;
   standby_today: string;
   work_hours_today: string;
-  request_acs: string;
   request_heating: string;
-  consent: string;
-  /** minuti stimati per avere l'acqua a temperatura d'uso (0 = già calda) */
-  eta: string;
-  /** stato dell'accensione rapida (pronta, attiva, non_serve, ...) */
-  boost_state: string;
-  boost_start_script: string;
-  boost_cancel_script: string;
-  /** interruttore della salvaguardia contro le partenze inutili */
-  guard: string;
-  /** acceso quando la salvaguardia ha annullato una partenza e tiene d'occhio la caldaia */
-  guard_flag: string;
   /** riserva di pellet (sta per finire) */
   pellet_reserve: string;
   /** pellet esaurito */
   pellet_empty: string;
   /** coperchio del serbatoio pellet aperto */
   pellet_open: string;
-  /** acceso quando la pompa di integrazione (puffer - serpentina del boiler) è in funzione */
-  integration_pump: string;
   /** acceso quando la pompa del collettore solare è in funzione */
   collector_pump: string;
-  /** potenza (W) della pompa di integrazione, dallo Shelly 1PM */
-  integration_power: string;
-  /** ingresso dello Shelly 1PM: acceso quando l'Elios chiama la pompa di integrazione */
-  integration_call: string;
-  /** interruttore del blocco automatico della pompa di integrazione */
-  integration_block_enabled: string;
-  /** acceso quando la regola vuole la pompa ferma (puffer non abbastanza caldo) */
-  integration_block_wanted: string;
-  /** potenza (W) letta sull'alimentazione dell'Elios: con la pompa del collettore in marcia circa 32 W */
+  /** potenza (W) letta sull'alimentazione della centralina solare: con la pompa del collettore in marcia circa 32 W */
   collector_power: string;
   /** stima del consumo di pellet (kg) di oggi, della settimana e del mese */
   pellet_today: string;
@@ -79,7 +53,7 @@ export interface PlantEntities {
   pellet_ref_total: string;
   /** peso di un sacco (kg) */
   pellet_bag: string;
-  /** temperatura misurata in ingresso alla serpentina solare del boiler (fluido caldo dal collettore) */
+  /** temperatura misurata in ingresso alla serpentina solare dell'accumulo (fluido caldo dal collettore) */
   coil_solar_in: string;
   /** temperatura misurata in uscita dalla serpentina solare (ritorno al collettore) */
   coil_solar_out: string;
@@ -89,7 +63,7 @@ export interface PlantEntities {
   /** massima prevista del collettore oggi e massima gia' raggiunta */
   panel_max: string;
   panel_max_today: string;
-  /** puffer: lettura della caldaia oppure, senza Internet, stima dalla sonda in ingresso alla serpentina */
+  /** sonda S. BOILER: lettura della caldaia oppure, senza Internet, stima dalla sonda del pozzetto */
   puffer_effective: string;
   /** CLESS: pozzetti b e c del lato riscaldamento (sinistra), letti dalla caldaia quando le sue sonde saranno montate */
   puffer_left_b: string;
@@ -129,7 +103,6 @@ export const DEFAULT_ENTITIES: PlantEntities = {
   boiler_bottom: "sensor.boiler_solare_basso_stimato",
   solar_power: "sensor.solare_termico_potenza",
   heating_power: "sensor.termosifoni_potenza",
-  cless_mode: "input_boolean.impianto_modo_cless",
   collector_temp: "sensor.solare_collettore",
   puffer: "sensor.casale_temperatura_boiler",
   stove_state: "sensor.casale_stato",
@@ -151,24 +124,11 @@ export const DEFAULT_ENTITIES: PlantEntities = {
   starts_yesterday: "sensor.caldaia_accensioni_ieri",
   standby_today: "sensor.caldaia_stand_by_oggi",
   work_hours_today: "sensor.caldaia_ore_in_lavoro_oggi",
-  request_acs: "binary_sensor.caldaia_richiesta_acs",
   request_heating: "binary_sensor.caldaia_richiesta_riscaldamento",
-  consent: "binary_sensor.caldaia_consenso_suggerito",
-  eta: "sensor.caldaia_acqua_pronta_tra",
-  boost_state: "sensor.caldaia_accensione_rapida_stato",
-  boost_start_script: "script.caldaia_accensione_rapida",
-  boost_cancel_script: "script.caldaia_accensione_rapida_annulla",
-  guard: "input_boolean.caldaia_salvaguardia_attiva",
-  guard_flag: "input_boolean.caldaia_salvaguardia_ha_spento",
   pellet_reserve: "binary_sensor.casale_riserva_legna",
   pellet_empty: "binary_sensor.garage_casale_pellet_vuoto",
   pellet_open: "binary_sensor.garage_casale_serbatoio_pellet_aperto",
-  integration_pump: "binary_sensor.caldaia_pompa_integrazione_attiva",
   collector_pump: "binary_sensor.caldaia_pompa_collettore_attiva",
-  integration_power: "sensor.garage_bs_pompa_integrazione_potenza",
-  integration_call: "binary_sensor.garage_bs_pompa_integrazione_ingresso_0",
-  integration_block_enabled: "input_boolean.caldaia_integrazione_blocco_attivo",
-  integration_block_wanted: "binary_sensor.caldaia_integrazione_inutile",
   collector_power: "sensor.garage_centralina_solare_pompe_potenza",
   pellet_today: "sensor.caldaia_pellet_oggi",
   pellet_week: "sensor.caldaia_pellet_settimana",

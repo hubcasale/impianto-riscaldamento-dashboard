@@ -11,13 +11,24 @@ test("entità: ogni chiave di partenza sta in un gruppo, una volta sola", () => 
   const keys = ENTITY_GROUPS.flatMap((g) => g.items.map((i) => i.key as string));
   assert.equal(new Set(keys).size, keys.length);
   for (const k of Object.keys(DEFAULT_ENTITIES)) assert.ok(keys.includes(k), `manca ${k}`);
-  assert.ok(keys.includes("outlet"));
+  // e ogni chiave dei gruppi esiste tra quelle di partenza (le facoltative senza valore, come la stagione, ci sono lo stesso)
+  for (const k of keys) assert.ok(k in DEFAULT_ENTITIES, `chiave sconosciuta ${k}`);
+});
+
+test("entità: niente chiavi del vecchio impianto (boiler solare, puffer da 50 L, pompa di integrazione, accensione rapida)", () => {
+  const gone = ["outlet", "cless_mode", "eta", "boost_state", "boost_start_script", "boost_cancel_script", "guard", "guard_flag", "integration_pump", "integration_power", "integration_call", "integration_block_enabled", "integration_block_wanted", "request_acs", "consent"];
+  const keys = ENTITY_GROUPS.flatMap((g) => g.items.map((i) => i.key as string));
+  for (const k of gone) {
+    assert.ok(!keys.includes(k), k);
+    assert.ok(!(k in DEFAULT_ENTITIES), k);
+  }
+  assert.equal(ENTITY_GROUPS.some((g) => g.id === "vecchio"), false);
 });
 
 test("entità: i valori sono quelli di partenza finché non si cambiano", () => {
   const v = groupValues(BASE, G("caldaia"));
   assert.equal(v.stove_state, "sensor.casale_stato");
-  assert.equal(groupValues(BASE, G("accumulo")).outlet, "");
+  assert.equal(groupValues(BASE, G("accumulo")).puffer_left_b, "");
   assert.equal(groupChanged(BASE, G("caldaia")), 0);
 });
 
@@ -42,8 +53,8 @@ test("entità: quelle che non esistono si contano, le facoltative vuote no", () 
 
 test("entità: dominio per il selettore", () => {
   assert.equal(keyDomain("set_water"), "climate");
-  assert.equal(keyDomain("boost_start_script"), "script");
-  assert.equal(keyDomain("outlet"), null);
+  assert.equal(keyDomain("restore_script"), "script");
+  assert.equal(keyDomain("puffer_left_b"), null);
 });
 
 test("stufa e termostato: titolo e voce", () => {

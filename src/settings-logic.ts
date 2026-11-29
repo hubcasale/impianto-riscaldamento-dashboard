@@ -19,8 +19,6 @@ export interface FieldDef {
   label: string;
   hint?: string;
   help?: HelpDef;
-  /** testi diversi col modo CLESS acceso (quelli non indicati restano gli stessi) */
-  cless?: { label?: string; hint?: string; help?: HelpDef };
 }
 
 /** Gruppi in cui la finestra raccoglie i blocchi, nell'ordine in cui compaiono. */
@@ -45,14 +43,7 @@ export interface SectionDef {
   /** spiegazione del blocco intero */
   help: HelpDef;
   fields: FieldDef[];
-  /** blocco che esiste solo col modo CLESS acceso */
-  onlyCless?: boolean;
-  /** titolo e spiegazione diversi col modo CLESS acceso */
-  cless?: { title?: string; help?: HelpDef };
 }
-
-/** Interruttore del modo CLESS: da lui dipende quali blocchi e quali testi compaiono. */
-export const CLESS_MODE_ENTITY = "input_boolean.impianto_modo_cless";
 
 const H = (what: string, when: string, suggested?: string): HelpDef => ({ what, when, ...(suggested ? { suggested } : {}) });
 
@@ -63,46 +54,31 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
     icon: "mdi:fire",
     title: "Caldaia a pellet (Polygon)",
     help: H(
-      "Le temperature che la Polygon deve raggiungere: l'acqua di riscaldamento e il puffer da 50 litri che serve l'acqua calda.",
-      "Cambiale solo se vuoi una casa più calda o più acqua calda; i programmi della scheda di programmazione hanno i loro valori.",
+      "Le temperature che la Polygon deve raggiungere: il target dell'acqua della caldaia e la soglia della sonda S. BOILER dell'accumulo.",
+      "Cambiale solo se vuoi più calore a ogni accensione o più acqua calda; i programmi della scheda di programmazione hanno i loro valori.",
     ),
-    cless: {
-      help: H(
-        "Le temperature che la Polygon deve raggiungere: il target dell'acqua della caldaia e la soglia della sonda S. BOILER dell'accumulo.",
-        "Cambiale solo se vuoi più calore a ogni accensione o più acqua calda; i programmi della scheda di programmazione hanno i loro valori.",
-      ),
-    },
     fields: [
       {
         kind: "climate",
         entity: "climate.casale_acqua",
         label: "Temperatura dell'acqua della caldaia",
-        hint: "Setpoint dell'acqua di riscaldamento. I programmi della scheda di programmazione hanno i loro valori.",
-        help: H("Il setpoint dell'acqua di riscaldamento della Polygon.", "Quando la casa è troppo fredda o troppo calda con i termosifoni.", "Quello che usi di solito nei programmi."),
-        cless: {
-          hint: "Target dell'acqua della caldaia: si ferma in ECO STOP a target + 5 °C e riparte da sola a target − isteresi (l'isteresi si imposta sulla caldaia).",
-          help: H(
-            "Il target dell'acqua della Polygon. In ECO STOP la caldaia si ferma quando l'acqua arriva a circa 5 °C sopra il target e riparte da sola quando scende a target meno l'isteresi, che si imposta sulla caldaia.",
-            "Per scaldare di più l'accumulo a ogni accensione (target più alto) o per accendere meno spesso. Le ripartenze con l'accumulo caldo le governa il blocco «Gestione dall'accumulo».",
-            "60 °C con isteresi 20 °C: riparte da sola a circa 40 °C.",
-          ),
-        },
+        hint: "Target dell'acqua della caldaia: si ferma in ECO STOP a target + 5 °C e riparte da sola a target − isteresi (l'isteresi si imposta sulla caldaia).",
+        help: H(
+          "Il target dell'acqua della Polygon. In ECO STOP la caldaia si ferma quando l'acqua arriva a circa 5 °C sopra il target e riparte da sola quando scende a target meno l'isteresi, che si imposta sulla caldaia.",
+          "Per scaldare di più l'accumulo a ogni accensione (target più alto) o per accendere meno spesso. Le ripartenze con l'accumulo caldo le governa il blocco «Gestione dall'accumulo».",
+          "60 °C con isteresi 20 °C: riparte da sola a circa 40 °C.",
+        ),
       },
       {
         kind: "number",
         entity: "number.casale_setpoint_boiler",
-        label: "Setpoint del puffer da 50 litri",
-        hint: "Setpoint boiler della Polygon (consenso per l'acqua calda sanitaria).",
-        help: H("Il setpoint boiler della Polygon: sotto questa temperatura il puffer chiede calore per l'acqua calda sanitaria.", "Alzalo se l'acqua calda finisce presto, abbassalo per consumare meno pellet."),
-        cless: {
-          label: "Set boiler (sonda S. BOILER)",
-          hint: "Soglia della sonda S. BOILER sull'accumulo, impostata sulla caldaia. La gestione dall'accumulo ha le sue soglie.",
-          help: H(
-            "Il «setpoint boiler» della Polygon: la soglia della sonda S. BOILER, quella dell'acqua calda sanitaria nell'accumulo. Non è la soglia con cui la gestione dall'accumulo ferma o riaccende la caldaia.",
-            "Come rete di sicurezza: sotto questa temperatura (meno un margine) la caldaia chiede calore da sola.",
-            "45–50 °C.",
-          ),
-        },
+        label: "Set boiler (sonda S. BOILER)",
+        hint: "Soglia della sonda S. BOILER sull'accumulo, impostata sulla caldaia. La gestione dall'accumulo ha le sue soglie.",
+        help: H(
+          "Il «setpoint boiler» della Polygon: la soglia della sonda S. BOILER, quella dell'acqua calda sanitaria nell'accumulo. Non è la soglia con cui la gestione dall'accumulo ferma o riaccende la caldaia.",
+          "Come rete di sicurezza: sotto questa temperatura (meno un margine) la caldaia chiede calore da sola.",
+          "45–50 °C.",
+        ),
       },
       {
         kind: "select",
@@ -119,21 +95,13 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
   {
     id: "cless",
     group: "riscaldamento",
-    master: "input_boolean.impianto_modo_cless",
     icon: "mdi:water-boiler",
     title: "Accumulo CLESS",
     help: H(
-      "Si accende quando l'accumulo REQ.A CLESS ha preso il posto del boiler solare da 200 L e del puffer da 50 L. La scheda disegna l'accumulo senza puffer né pompa di integrazione, il modello del serbatoio passa a 510 L e le regole del vecchio boiler (salvaguardia delle partenze, blocco della pompa di integrazione, tempo per l'acqua pronta) si fermano: la caldaia resta accesa per produrre l'acqua calda.",
-      "Accendilo il giorno in cui il CLESS è installato; spegnendolo torna tutto com'era.",
+      "L'accumulo REQ.A CLESS produce l'acqua calda sanitaria con la sua serpentina: la caldaia resta accesa per tenerlo caldo. Qui si regola come la scheda conta le docce disponibili e l'avviso quando la caldaia resta spenta.",
+      "Di rado: quando le docce stimate non tornano con quelle vere, o per cambiare l'avviso.",
     ),
     fields: [
-      {
-        kind: "toggle",
-        entity: "input_boolean.impianto_modo_cless",
-        label: "Modo CLESS",
-        hint: "Acceso: accumulo CLESS, senza puffer né pompa di integrazione. Spento: boiler solare e puffer di prima.",
-        help: H("Interruttore generale: passa l'impianto dal boiler solare con il puffer all'accumulo CLESS.", "Il giorno della posa del CLESS."),
-      },
       {
         kind: "number",
         entity: "input_number.boiler_solare_t_minima_zona",
@@ -161,7 +129,6 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
     master: "input_boolean.caldaia_accumulo_attivo",
     icon: "mdi:water-boiler-auto",
     title: "Gestione dall'accumulo",
-    onlyCless: true,
     help: H(
       "Decide le ripartenze della caldaia dalla sonda S. BOILER dell'accumulo e non dall'acqua della caldaia: se la caldaia riparte da sola con l'accumulo ancora caldo la partenza si annulla; spenta così, si riaccende quando l'accumulo si raffredda.",
       "Per far accendere la caldaia meno spesso, solo quando l'accumulo ha davvero bisogno di calore. Disattivalo per lasciare le ripartenze alla caldaia.",
@@ -378,8 +345,6 @@ export interface RowView {
 
 export interface SectionView {
   id: string;
-  /** modo CLESS acceso (cambia i testi di alcuni blocchi) */
-  cless?: boolean;
   group: string;
   icon: string;
   title: string;
@@ -406,10 +371,7 @@ function num(v: unknown, fallback: number): number {
  */
 export function buildSettingsView(states: Record<string, StateLike | undefined>, sections: SectionDef[] = SETTINGS_SECTIONS): SectionView[] {
   const out: SectionView[] = [];
-  const cless = states[CLESS_MODE_ENTITY]?.state === "on";
   for (const sec of sections) {
-    // il blocco della gestione dall'accumulo esiste solo col modo CLESS acceso
-    if (!cless && sec.onlyCless) continue;
     const all: RowView[] = [];
     for (const f of sec.fields) {
       const st = states[f.entity];
@@ -428,9 +390,9 @@ export function buildSettingsView(states: Record<string, StateLike | undefined>,
         entity: f.entity,
         ...(choices ? { choices, choice: unavailable ? null : options.includes(st.state) ? st.state : null } : {}),
         domain: f.entity.split(".")[0],
-        label: (cless && f.cless?.label) || f.label,
-        hint: cless && f.cless?.hint !== undefined ? f.cless.hint : f.hint,
-        help: (cless && f.cless?.help) || f.help,
+        label: f.label,
+        hint: f.hint,
+        help: f.help,
         on: st.state === "on",
         value,
         unit: isClimate ? "°C" : String(st.attributes.unit_of_measurement ?? ""),
@@ -447,10 +409,9 @@ export function buildSettingsView(states: Record<string, StateLike | undefined>,
       id: sec.id,
       group: sec.group,
       icon: sec.icon,
-      title: (cless && sec.cless?.title) || sec.title,
+      title: sec.title,
       advanced: !!sec.advanced,
-      help: (cless && sec.cless?.help) || sec.help,
-      cless,
+      help: sec.help,
       master,
       rows,
       summary: "",
@@ -552,18 +513,25 @@ function bare(row: RowView | undefined): string {
 }
 
 /** Riga di riepilogo sotto il titolo di un blocco: i valori scelti, a parole. */
-export function sectionSummaryText(sec: Pick<SectionView, "id" | "master" | "cless">, rows: RowView[]): string {
+export function sectionSummaryText(sec: Pick<SectionView, "id" | "master">, rows: RowView[]): string {
   const g = (e: string) => byEntity(rows, e);
   if (sec.master?.unavailable) return "Non disponibile";
   switch (sec.id) {
     case "caldaia":
-      return `Acqua ${italianValue(g("climate.casale_acqua"))} · ${sec.cless ? "set boiler" : "puffer"} ${italianValue(g("number.casale_setpoint_boiler"))}${g("select.garage_casale_stagione")?.choice ? ` · ${choiceLabel(g("select.garage_casale_stagione"))}` : ""}`;
+      return `Acqua ${italianValue(g("climate.casale_acqua"))} · set boiler ${italianValue(g("number.casale_setpoint_boiler"))}${g("select.garage_casale_stagione")?.choice ? ` · ${choiceLabel(g("select.garage_casale_stagione"))}` : ""}`;
     case "accumulo":
       return sec.master?.on
         ? `Attiva: non riparte da ${italianValue(g("input_number.caldaia_accumulo_t_spegni"))}, riaccende sotto ${italianValue(g("input_number.caldaia_accumulo_t_accendi"))}`
         : "Disattivata: la caldaia riparte quando decide lei";
-    case "cless":
-      return sec.master?.on ? "Acceso: accumulo CLESS, senza puffer né integrazione" : "Spento: boiler solare da 200 L e puffer";
+    case "cless": {
+      const avviso = g("input_boolean.impianto_cless_avviso_spenta");
+      const zona = g("input_number.boiler_solare_t_minima_zona");
+      const parts = [
+        ...(zona ? [`Docce sopra ${italianValue(zona)}`] : []),
+        ...(avviso ? [avviso.on ? `avviso dopo ${italianValue(g("input_number.impianto_cless_spenta_minuti"))} di caldaia spenta` : "avviso spento"] : []),
+      ];
+      return parts.length ? parts.join(" · ") : `${rows.length} ${rows.length === 1 ? "impostazione" : "impostazioni"}`;
+    }
     case "assenza": {
       if (!sec.master?.on) return "Disattivato: la caldaia non si spegne da sola";
       const ospiti = g("input_boolean.caldaia_assenza_ospiti");
@@ -581,15 +549,8 @@ export function sectionSummaryText(sec: Pick<SectionView, "id" | "master" | "cle
 }
 
 /** Frasi che dicono che cosa succede con i valori scelti (sotto la spiegazione del blocco). */
-export function sectionNotes(sec: Pick<SectionView, "id" | "master" | "cless">, rows: RowView[]): string[] {
+export function sectionNotes(sec: Pick<SectionView, "id" | "master">, rows: RowView[]): string[] {
   const g = (e: string) => byEntity(rows, e);
-  if (sec.id === "cless") {
-    return [
-      sec.master?.on
-        ? "La scheda mostra l'accumulo CLESS. La salvaguardia delle partenze, il blocco della pompa di integrazione e il tempo per l'acqua pronta sono fermi e nascosti da queste preferenze: le ripartenze della caldaia le decide il blocco «Gestione dall'accumulo», oppure la caldaia da sola."
-        : "Sono attive le regole del boiler solare e del puffer da 50 litri.",
-    ];
-  }
   if (sec.id === "accumulo") {
     const spegni = g("input_number.caldaia_accumulo_t_spegni");
     const accendi = g("input_number.caldaia_accumulo_t_accendi");
