@@ -332,6 +332,8 @@ const S = {
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m²", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
   dhwHot: { id: "dhwHot", entityKey: "dhw_hot", label: "Acqua calda verso le utenze (miscelata)", unit: "°C", color: "#ef4444", axis: "l", decimals: 1 },
+  dhwPower: { id: "dhwPower", entityKey: "dhw_power", label: "Potenza dell'acqua calda", unit: "kW", color: "#f59e0b", axis: "r", decimals: 1 },
+  dhwFlow: { id: "dhwFlow", entityKey: "dhw_flow", label: "Portata dell'acqua calda", unit: "L/min", color: "#14b8a6", axis: "r", decimals: 1 },
   dhwCold: { id: "dhwCold", entityKey: "dhw_cold", label: "Acqua fredda dalla rete", unit: "°C", color: "#3b82f6", axis: "l", decimals: 1 },
   collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 },
 } satisfies Record<string, SeriesDef>;
@@ -359,7 +361,7 @@ export const CHART_GROUPS: GroupDef[] = [
     id: "acqua",
     title: "Acqua calda",
     strip: "draw",
-    series: [on(S.dhwHot), on(S.dhwCold), on(S.puffer), off(S.boilerTop), off(S.integOut)],
+    series: [on(S.dhwHot), on(S.dhwCold), on(S.puffer), on(S.dhwPower), off(S.boilerTop), off(S.integOut)],
   },
   {
     id: "irraggiamento",
@@ -463,19 +465,53 @@ export interface Draw {
   open: boolean;
   /** calo della fredda (°C) registrato alla fine del prelievo, se c'è */
   drop: number | null;
+  /** energia (kWh) e litri del prelievo, dalla potenza e dalla portata; null senza dati */
+  kwh: number | null;
+  litres: number | null;
+}
+
+/** Integrale a gradini (valore tenuto fino alla lettura successiva) tra a e b, con il tempo in unità di `unitMs`. */
+export function integrate(pts: Pt[], a: number, b: number, unitMs: number): number | null {
+  if (b <= a || pts.length === 0) return null;
+  let v: number | null = null;
+  let t = a;
+  let sum = 0;
+  let seen = false;
+  for (const p of pts) {
+    if (p.t <= a) {
+      v = p.v;
+      continue;
+    }
+    if (p.t >= b) break;
+    if (v !== null) {
+      sum += v * (p.t - t);
+      seen = true;
+    }
+    v = p.v;
+    t = p.t;
+  }
+  if (v !== null) {
+    sum += v * (b - t);
+    seen = true;
+  }
+  return seen ? sum / unitMs : null;
 }
 
 /**
  * I prelievi (tratti «on») nel periodo [t0, t1]. Il calo si prende dal sensore «calo ultimo prelievo»,
  * che la centralina aggiorna quando il prelievo finisce: la prima lettura tra la fine e 5 minuti dopo.
  */
-export function drawsIn(states: StatePt[], t0: number, t1: number, drops: Pt[] = []): Draw[] {
+export function drawsIn(states: StatePt[], t0: number, t1: number, drops: Pt[] = [], power: Pt[] = [], flow: Pt[] = []): Draw[] {
   return statusSegments(states, t0, t1)
     .filter((s) => s.state === "on")
     .map((s) => {
       const open = s.to >= t1;
       const d = open ? undefined : drops.find((p) => p.t >= s.to - 30000 && p.t <= s.to + 300000);
-      return { from: s.from, to: s.to, open, drop: d ? d.v : null };
+      return {
+        from: s.from, to: s.to, open, drop: d ? d.v : null,
+        kwh: integrate(power, s.from, s.to, 3600000),
+        litres: integrate(flow, s.from, s.to, 60000),
+      };
     });
 }
 
@@ -485,17 +521,26 @@ export interface DrawSummary {
   minutes: number;
   /** il prelievo più lungo, in minuti */
   longest: number;
+  /** kWh e litri in tutto (null se nessun prelievo ha i dati) */
+  kwh: number | null;
+  litres: number | null;
 }
+
+const addN = (a: number | null, b: number | null): number | null => (b === null ? a : (a ?? 0) + b);
 
 export function drawSummary(draws: Draw[]): DrawSummary {
   let minutes = 0;
   let longest = 0;
+  let kwh: number | null = null;
+  let litres: number | null = null;
   for (const d of draws) {
     const m = (d.to - d.from) / 60000;
     minutes += m;
     if (m > longest) longest = m;
+    kwh = addN(kwh, d.kwh);
+    litres = addN(litres, d.litres);
   }
-  return { count: draws.length, minutes, longest };
+  return { count: draws.length, minutes, longest, kwh, litres };
 }
 
 export interface DrawDay {
@@ -503,6 +548,7 @@ export interface DrawDay {
   day: number;
   count: number;
   minutes: number;
+  kwh: number | null;
 }
 
 /** Prelievi e minuti per giorno, dal giorno di t0 a quello di t1; un prelievo conta nel giorno in cui comincia. */
@@ -515,7 +561,10 @@ export function drawsByDay(draws: Draw[], t0: number, t1: number): DrawDay[] {
     d.setDate(d.getDate() + 1); // passa bene anche i cambi dell'ora legale
     const next = d.getTime();
     const mine = draws.filter((x) => x.from >= day && x.from < next);
-    out.push({ day, count: mine.length, minutes: mine.reduce((a, x) => a + (x.to - x.from) / 60000, 0) });
+    out.push({
+      day, count: mine.length, minutes: mine.reduce((a, x) => a + (x.to - x.from) / 60000, 0),
+      kwh: mine.reduce<number | null>((a, x) => addN(a, x.kwh), null),
+    });
   }
   return out;
 }

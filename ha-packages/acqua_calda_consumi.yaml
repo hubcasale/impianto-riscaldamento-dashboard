@@ -1,0 +1,43 @@
+# Acqua calda sanitaria: portata, potenza e (con gli helper «Integrale») litri ed energia.
+#
+# La portata viene dal flussimetro della casa (sensor.flusso_acqua_portata), che misura TUTTA l'acqua:
+# si conta solo mentre la centralina vede un prelievo di acqua calda, altrimenti l'acqua fredda dei rubinetti
+# finirebbe nel conto. Limiti: il prelievo si riconosce con circa un minuto di ritardo (i primi litri non si
+# contano) e, se durante il prelievo è aperta anche altra acqua fredda, la portata risulta più alta.
+#
+# Potenza: kW = L/min x 60 / 1000 x 1,163 x (miscelata - fredda) = L/min x 0,06978 x ΔT
+#
+# Litri ed energia sono helper «Integrale» creati dall'interfaccia (sorgenti: le due entità qui sotto,
+# metodo «sinistra», unità di tempo «minuti» per i litri e «ore» per i kWh), con i contatori giornalieri.
+
+template:
+  - sensor:
+      - name: "Acqua calda: portata"
+        unique_id: acqua_calda_portata
+        unit_of_measurement: "L/min"
+        device_class: volume_flow_rate
+        state_class: measurement
+        icon: mdi:water-thermometer
+        state: >
+          {% if is_state('binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo', 'on') %}
+            {{ [states('sensor.flusso_acqua_portata') | float(0), 0] | max | round(2) }}
+          {% else %}0{% endif %}
+        availability: >
+          {{ has_value('sensor.flusso_acqua_portata')
+             and has_value('binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo') }}
+
+      - name: "Acqua calda: potenza"
+        unique_id: acqua_calda_potenza
+        unit_of_measurement: "kW"
+        device_class: power
+        state_class: measurement
+        icon: mdi:water-boiler
+        state: >
+          {% set q = states('sensor.acqua_calda_portata') | float(0) %}
+          {% set dt = states('sensor.locale_caldaia_centralina_caldaia_acs_miscelata') | float(0)
+                    - states('sensor.locale_caldaia_centralina_caldaia_acs_fredda') | float(0) %}
+          {{ (q * 0.06978 * [dt, 0] | max) | round(2) }}
+        availability: >
+          {{ has_value('sensor.acqua_calda_portata')
+             and has_value('sensor.locale_caldaia_centralina_caldaia_acs_miscelata')
+             and has_value('sensor.locale_caldaia_centralina_caldaia_acs_fredda') }}

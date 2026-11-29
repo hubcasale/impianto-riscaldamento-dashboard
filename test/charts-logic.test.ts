@@ -190,3 +190,19 @@ test("prelievi: tratti on, calo alla fine, riepilogo e giorni", () => {
   assert.equal(formatMinutes(0.5), "30 s");
   assert.equal(formatMinutes(75), "1 h 15");
 });
+
+import { integrate } from "../src/charts-logic";
+
+test("prelievi: energia e litri dall'integrale a gradini", () => {
+  const m = 60000;
+  // 10 kW per 3 minuti dentro un prelievo di 5 minuti => 0,5 kWh; 6 L/min per 3 minuti => 18 L
+  const p = [{ t: 0, v: 0 }, { t: 1 * m, v: 10 }, { t: 4 * m, v: 0 }];
+  const f = [{ t: 0, v: 0 }, { t: 1 * m, v: 6 }, { t: 4 * m, v: 0 }];
+  assert.ok(Math.abs((integrate(p, 0, 5 * m, 3600000) ?? 0) - 0.5) < 1e-9);
+  assert.ok(Math.abs((integrate(f, 0, 5 * m, 60000) ?? 0) - 18) < 1e-9);
+  assert.equal(integrate([], 0, m, 60000), null);
+  const st = [{ t: -m, s: "off" }, { t: 0, s: "on" }, { t: 5 * m, s: "off" }];
+  const d = drawsIn(st, -2 * m, 10 * m, [], p, f);
+  assert.ok(Math.abs((d[0].kwh ?? 0) - 0.5) < 1e-9);
+  assert.ok(Math.abs((drawSummary(d).litres ?? 0) - 18) < 1e-9);
+});

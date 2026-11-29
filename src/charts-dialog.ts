@@ -150,7 +150,7 @@ export class ImpiantoChartsDialog extends LitElement {
     const now = Date.now();
     const defs = this._available();
     const draw = this._def.strip === "draw";
-    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop] : [this.entities.stove_state]).filter(
+    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop, this.entities.dhw_power, this.entities.dhw_flow] : [this.entities.stove_state]).filter(
       (id) => !!id && this.hass.states[id] !== undefined,
     );
     const ids = Array.from(new Set(defs.map((d) => this._entityOf(d) as string).concat(extra)));
@@ -165,7 +165,10 @@ export class ImpiantoChartsDialog extends LitElement {
       this._rawPrev = new Map(prev ? Object.entries(prev).map(([k, v]) => [k, parseNumeric(v)]) : []);
       if (draw) {
         this._states = parseStates(cur[this.entities.dhw_draw]);
-        this._draws = drawsIn(this._states, this._t0, this._t1, parseNumeric(cur[this.entities.dhw_drop]));
+        this._draws = drawsIn(
+          this._states, this._t0, this._t1, parseNumeric(cur[this.entities.dhw_drop]),
+          parseNumeric(cur[this.entities.dhw_power]), parseNumeric(cur[this.entities.dhw_flow]),
+        );
       } else {
         this._states = parseStates(cur[this.entities.stove_state]);
         this._draws = [];
@@ -414,7 +417,11 @@ export class ImpiantoChartsDialog extends LitElement {
     const draws = this._draws;
     const sum = drawSummary(draws);
     const days = drawsByDay(draws, this._t0, this._t1);
-    const maxMin = Math.max(1, ...days.map((d) => d.minutes));
+    const hasKwh = sum.kwh !== null;
+    const barOf = (d: { minutes: number; kwh: number | null }) => (hasKwh ? d.kwh ?? 0 : d.minutes);
+    const maxBar = Math.max(hasKwh ? 0.1 : 1, ...days.map(barOf));
+    const kwhTxt = (v: number | null) => (v === null ? "–" : `${v.toFixed(v < 10 ? 2 : 1).replace(".", ",")} kWh`);
+    const lTxt = (v: number | null) => (v === null ? "–" : `${Math.round(v)} L`);
     const last = draws.slice(-8).reverse();
     const hhmm = (t: number) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
     return html`
@@ -424,13 +431,17 @@ export class ImpiantoChartsDialog extends LitElement {
           <div><b>${sum.count}</b><span>prelievi</span></div>
           <div><b>${formatMinutes(sum.minutes)}</b><span>in tutto</span></div>
           <div><b>${sum.count ? formatMinutes(sum.longest) : "–"}</b><span>il più lungo</span></div>
+          ${hasKwh
+            ? html`<div><b>${kwhTxt(sum.kwh)}</b><span>energia (stima)</span></div>
+                <div><b>${lTxt(sum.litres)}</b><span>acqua calda</span></div>`
+            : nothing}
         </div>
         ${days.length > 1
           ? html`<div class="days">
               ${days.map(
-                (d) => html`<div class="day" title="${formatDay(d.day)}: ${d.count} prelievi, ${formatMinutes(d.minutes)}">
-                  <div class="dbar"><i style="height:${Math.round((d.minutes / maxMin) * 100)}%"></i></div>
-                  <b>${d.count ? formatMinutes(d.minutes) : "–"}</b>
+                (d) => html`<div class="day" title="${formatDay(d.day)}: ${d.count} prelievi, ${formatMinutes(d.minutes)}${d.kwh !== null ? `, ${kwhTxt(d.kwh)}` : ""}">
+                  <div class="dbar"><i style="height:${Math.round((barOf(d) / maxBar) * 100)}%"></i></div>
+                  <b>${!d.count ? "–" : hasKwh ? kwhTxt(d.kwh) : formatMinutes(d.minutes)}</b>
                   <span>${formatDay(d.day)}</span>
                   <small>${d.count} prel.</small>
                 </div>`,
@@ -439,19 +450,22 @@ export class ImpiantoChartsDialog extends LitElement {
           : nothing}
         ${last.length
           ? html`<table class="dlist">
-              <thead><tr><th>Ultimi prelievi</th><th>Durata</th><th>Calo fredda</th></tr></thead>
+              <thead><tr><th>Ultimi prelievi</th><th>Durata</th>${hasKwh ? html`<th>Litri</th><th>Energia</th>` : nothing}<th>Calo fredda</th></tr></thead>
               <tbody>
                 ${last.map(
                   (d) => html`<tr>
                     <td>${formatDay(d.from)}, ${hhmm(d.from)}</td>
                     <td>${d.open ? "in corso" : formatMinutes((d.to - d.from) / 60000)}</td>
+                    ${hasKwh ? html`<td>${lTxt(d.litres)}</td><td>${kwhTxt(d.kwh)}</td>` : nothing}
                     <td>${d.drop === null ? "–" : `${d.drop.toFixed(1).replace(".", ",")} °C`}</td>
                   </tr>`,
                 )}
               </tbody>
             </table>`
           : html`<div class="empty">Nessun prelievo nel periodo.</div>`}
-        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.</p>
+        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.${hasKwh
+          ? " Litri ed energia sono una stima: la portata viene dal flussimetro della casa (conta anche l'altra acqua aperta nello stesso momento) e il primo minuto del prelievo non si conta."
+          : ""}</p>
       </div>
     `;
   }
@@ -875,11 +889,12 @@ export class ImpiantoChartsDialog extends LitElement {
       .body {
         padding: 8px 10px 14px;
       }
-      td:nth-child(4) {
+      table:not(.dlist) td:nth-child(4),
+      table:not(.dlist) th:nth-child(4) {
         display: none;
       }
-      th:nth-child(4) {
-        display: none;
+      .dlist {
+        font-size: 12.5px;
       }
     }
   `;

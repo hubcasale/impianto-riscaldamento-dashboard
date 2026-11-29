@@ -2490,6 +2490,8 @@ var S3 = {
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m\xB2", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
   dhwHot: { id: "dhwHot", entityKey: "dhw_hot", label: "Acqua calda verso le utenze (miscelata)", unit: "\xB0C", color: "#ef4444", axis: "l", decimals: 1 },
+  dhwPower: { id: "dhwPower", entityKey: "dhw_power", label: "Potenza dell'acqua calda", unit: "kW", color: "#f59e0b", axis: "r", decimals: 1 },
+  dhwFlow: { id: "dhwFlow", entityKey: "dhw_flow", label: "Portata dell'acqua calda", unit: "L/min", color: "#14b8a6", axis: "r", decimals: 1 },
   dhwCold: { id: "dhwCold", entityKey: "dhw_cold", label: "Acqua fredda dalla rete", unit: "\xB0C", color: "#3b82f6", axis: "l", decimals: 1 },
   collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 }
 };
@@ -2515,7 +2517,7 @@ var CHART_GROUPS = [
     id: "acqua",
     title: "Acqua calda",
     strip: "draw",
-    series: [on(S3.dhwHot), on(S3.dhwCold), on(S3.puffer), off(S3.boilerTop), off(S3.integOut)]
+    series: [on(S3.dhwHot), on(S3.dhwCold), on(S3.puffer), on(S3.dhwPower), off(S3.boilerTop), off(S3.integOut)]
   },
   {
     id: "irraggiamento",
@@ -2580,22 +2582,59 @@ function normalizeValue(v2, st) {
   if (st.max - st.min < 1e-9) return 0.5;
   return (v2 - st.min) / (st.max - st.min);
 }
-function drawsIn(states, t0, t1, drops = []) {
+function integrate(pts, a3, b3, unitMs) {
+  if (b3 <= a3 || pts.length === 0) return null;
+  let v2 = null;
+  let t3 = a3;
+  let sum = 0;
+  let seen = false;
+  for (const p3 of pts) {
+    if (p3.t <= a3) {
+      v2 = p3.v;
+      continue;
+    }
+    if (p3.t >= b3) break;
+    if (v2 !== null) {
+      sum += v2 * (p3.t - t3);
+      seen = true;
+    }
+    v2 = p3.v;
+    t3 = p3.t;
+  }
+  if (v2 !== null) {
+    sum += v2 * (b3 - t3);
+    seen = true;
+  }
+  return seen ? sum / unitMs : null;
+}
+function drawsIn(states, t0, t1, drops = [], power = [], flow = []) {
   return statusSegments(states, t0, t1).filter((s4) => s4.state === "on").map((s4) => {
     const open = s4.to >= t1;
     const d3 = open ? void 0 : drops.find((p3) => p3.t >= s4.to - 3e4 && p3.t <= s4.to + 3e5);
-    return { from: s4.from, to: s4.to, open, drop: d3 ? d3.v : null };
+    return {
+      from: s4.from,
+      to: s4.to,
+      open,
+      drop: d3 ? d3.v : null,
+      kwh: integrate(power, s4.from, s4.to, 36e5),
+      litres: integrate(flow, s4.from, s4.to, 6e4)
+    };
   });
 }
+var addN = (a3, b3) => b3 === null ? a3 : (a3 ?? 0) + b3;
 function drawSummary(draws) {
   let minutes = 0;
   let longest = 0;
+  let kwh = null;
+  let litres = null;
   for (const d3 of draws) {
     const m2 = (d3.to - d3.from) / 6e4;
     minutes += m2;
     if (m2 > longest) longest = m2;
+    kwh = addN(kwh, d3.kwh);
+    litres = addN(litres, d3.litres);
   }
-  return { count: draws.length, minutes, longest };
+  return { count: draws.length, minutes, longest, kwh, litres };
 }
 function drawsByDay(draws, t0, t1) {
   const out = [];
@@ -2606,7 +2645,12 @@ function drawsByDay(draws, t0, t1) {
     d3.setDate(d3.getDate() + 1);
     const next = d3.getTime();
     const mine = draws.filter((x2) => x2.from >= day && x2.from < next);
-    out.push({ day, count: mine.length, minutes: mine.reduce((a3, x2) => a3 + (x2.to - x2.from) / 6e4, 0) });
+    out.push({
+      day,
+      count: mine.length,
+      minutes: mine.reduce((a3, x2) => a3 + (x2.to - x2.from) / 6e4, 0),
+      kwh: mine.reduce((a3, x2) => addN(a3, x2.kwh), null)
+    });
   }
   return out;
 }
@@ -2732,7 +2776,7 @@ var ImpiantoChartsDialog = class extends i4 {
     const now = Date.now();
     const defs = this._available();
     const draw = this._def.strip === "draw";
-    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop] : [this.entities.stove_state]).filter(
+    const extra = (draw ? [this.entities.dhw_draw, this.entities.dhw_drop, this.entities.dhw_power, this.entities.dhw_flow] : [this.entities.stove_state]).filter(
       (id) => !!id && this.hass.states[id] !== void 0
     );
     const ids = Array.from(new Set(defs.map((d3) => this._entityOf(d3)).concat(extra)));
@@ -2747,7 +2791,14 @@ var ImpiantoChartsDialog = class extends i4 {
       this._rawPrev = new Map(prev ? Object.entries(prev).map(([k2, v2]) => [k2, parseNumeric(v2)]) : []);
       if (draw) {
         this._states = parseStates(cur[this.entities.dhw_draw]);
-        this._draws = drawsIn(this._states, this._t0, this._t1, parseNumeric(cur[this.entities.dhw_drop]));
+        this._draws = drawsIn(
+          this._states,
+          this._t0,
+          this._t1,
+          parseNumeric(cur[this.entities.dhw_drop]),
+          parseNumeric(cur[this.entities.dhw_power]),
+          parseNumeric(cur[this.entities.dhw_flow])
+        );
       } else {
         this._states = parseStates(cur[this.entities.stove_state]);
         this._draws = [];
@@ -2961,7 +3012,11 @@ var ImpiantoChartsDialog = class extends i4 {
     const draws = this._draws;
     const sum = drawSummary(draws);
     const days = drawsByDay(draws, this._t0, this._t1);
-    const maxMin = Math.max(1, ...days.map((d3) => d3.minutes));
+    const hasKwh = sum.kwh !== null;
+    const barOf = (d3) => hasKwh ? d3.kwh ?? 0 : d3.minutes;
+    const maxBar = Math.max(hasKwh ? 0.1 : 1, ...days.map(barOf));
+    const kwhTxt = (v2) => v2 === null ? "\u2013" : `${v2.toFixed(v2 < 10 ? 2 : 1).replace(".", ",")} kWh`;
+    const lTxt = (v2) => v2 === null ? "\u2013" : `${Math.round(v2)} L`;
     const last = draws.slice(-8).reverse();
     const hhmm2 = (t3) => {
       const d3 = new Date(t3);
@@ -2974,30 +3029,33 @@ var ImpiantoChartsDialog = class extends i4 {
           <div><b>${sum.count}</b><span>prelievi</span></div>
           <div><b>${formatMinutes(sum.minutes)}</b><span>in tutto</span></div>
           <div><b>${sum.count ? formatMinutes(sum.longest) : "\u2013"}</b><span>il più lungo</span></div>
+          ${hasKwh ? b2`<div><b>${kwhTxt(sum.kwh)}</b><span>energia (stima)</span></div>
+                <div><b>${lTxt(sum.litres)}</b><span>acqua calda</span></div>` : A}
         </div>
         ${days.length > 1 ? b2`<div class="days">
               ${days.map(
-      (d3) => b2`<div class="day" title="${formatDay(d3.day)}: ${d3.count} prelievi, ${formatMinutes(d3.minutes)}">
-                  <div class="dbar"><i style="height:${Math.round(d3.minutes / maxMin * 100)}%"></i></div>
-                  <b>${d3.count ? formatMinutes(d3.minutes) : "\u2013"}</b>
+      (d3) => b2`<div class="day" title="${formatDay(d3.day)}: ${d3.count} prelievi, ${formatMinutes(d3.minutes)}${d3.kwh !== null ? `, ${kwhTxt(d3.kwh)}` : ""}">
+                  <div class="dbar"><i style="height:${Math.round(barOf(d3) / maxBar * 100)}%"></i></div>
+                  <b>${!d3.count ? "\u2013" : hasKwh ? kwhTxt(d3.kwh) : formatMinutes(d3.minutes)}</b>
                   <span>${formatDay(d3.day)}</span>
                   <small>${d3.count} prel.</small>
                 </div>`
     )}
             </div>` : A}
         ${last.length ? b2`<table class="dlist">
-              <thead><tr><th>Ultimi prelievi</th><th>Durata</th><th>Calo fredda</th></tr></thead>
+              <thead><tr><th>Ultimi prelievi</th><th>Durata</th>${hasKwh ? b2`<th>Litri</th><th>Energia</th>` : A}<th>Calo fredda</th></tr></thead>
               <tbody>
                 ${last.map(
       (d3) => b2`<tr>
                     <td>${formatDay(d3.from)}, ${hhmm2(d3.from)}</td>
                     <td>${d3.open ? "in corso" : formatMinutes((d3.to - d3.from) / 6e4)}</td>
+                    ${hasKwh ? b2`<td>${lTxt(d3.litres)}</td><td>${kwhTxt(d3.kwh)}</td>` : A}
                     <td>${d3.drop === null ? "\u2013" : `${d3.drop.toFixed(1).replace(".", ",")} \xB0C`}</td>
                   </tr>`
     )}
               </tbody>
             </table>` : b2`<div class="empty">Nessun prelievo nel periodo.</div>`}
-        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.</p>
+        <p class="hint">La durata è indicativa: la centralina vede il prelievo dal calo della fredda e lo chiude dopo un minuto e mezzo senza altri cali.${hasKwh ? " Litri ed energia sono una stima: la portata viene dal flussimetro della casa (conta anche l'altra acqua aperta nello stesso momento) e il primo minuto del prelievo non si conta." : ""}</p>
       </div>
     `;
   }
@@ -3420,11 +3478,12 @@ var ImpiantoChartsDialog = class extends i4 {
       .body {
         padding: 8px 10px 14px;
       }
-      td:nth-child(4) {
+      table:not(.dlist) td:nth-child(4),
+      table:not(.dlist) th:nth-child(4) {
         display: none;
       }
-      th:nth-child(4) {
-        display: none;
+      .dlist {
+        font-size: 12.5px;
       }
     }
   `;
@@ -5631,6 +5690,8 @@ var DEFAULT_ENTITIES = {
   dhw_cold: "sensor.locale_caldaia_centralina_caldaia_acs_fredda",
   dhw_draw: "binary_sensor.locale_caldaia_centralina_caldaia_acqua_calda_prelievo",
   dhw_drop: "sensor.locale_caldaia_centralina_caldaia_acqua_calda_calo_ultimo_prelievo",
+  dhw_flow: "sensor.acqua_calda_portata",
+  dhw_power: "sensor.acqua_calda_potenza",
   thermo_mode: "sensor.termostato_riscaldamento_modalita",
   heat_call: "binary_sensor.termostato_riscaldamento_sta_scaldando",
   gti_station: "sensor.solare_termico_irraggiamento_sul_piano",
@@ -5673,7 +5734,9 @@ var ENTITY_GROUPS = [
       { key: "dhw_hot", label: "Acqua calda verso le utenze (tubo, miscelata)" },
       { key: "dhw_cold", label: "Acqua fredda dalla rete (tubo)" },
       { key: "dhw_draw", label: "Prelievo di acqua calda in corso" },
-      { key: "dhw_drop", label: "Calo della fredda nell'ultimo prelievo" }
+      { key: "dhw_drop", label: "Calo della fredda nell'ultimo prelievo" },
+      { key: "dhw_flow", label: "Portata dell'acqua calda (L/min)" },
+      { key: "dhw_power", label: "Potenza dell'acqua calda (kW)" }
     ]
   },
   {
@@ -9534,7 +9597,7 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.17";
+var VERSION = "0.5.18";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {

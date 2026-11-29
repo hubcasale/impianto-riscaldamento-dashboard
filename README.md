@@ -101,7 +101,7 @@ Lo storico (dal recorder di Home Assistant, nessuna libreria esterna) a gruppi: 
 - **Sovrapporre:** ogni serie si accende e si spegne; «Confronta con il periodo prima» disegna in tratteggio lo stesso intervallo precedente; «Confronta le forme (0–100 %)» riporta ogni serie al proprio minimo-massimo.
 - **Leggere i valori:** il cursore mostra i valori di tutte le serie; sotto, valore, minimo, media e massimo.
 - **Stato della caldaia:** una fascia colorata sotto il grafico (in lavoro, accensione, ECO STOP, spenta).
-- **Acqua calda:** la calda verso le utenze, la fredda dalla rete e la sonda S. BOILER; la fascia sotto il grafico segna i **prelievi** (`dhw_draw`). Sotto, il riepilogo del periodo: numero di prelievi, minuti in tutto, il più lungo, una colonna per giorno e gli ultimi prelievi con durata e calo della fredda (`dhw_drop`). La durata è indicativa.
+- **Acqua calda:** la calda verso le utenze, la fredda dalla rete e la sonda S. BOILER; la fascia sotto il grafico segna i **prelievi** (`dhw_draw`). Sotto, il riepilogo del periodo: numero di prelievi, minuti in tutto, il più lungo, una colonna per giorno e gli ultimi prelievi con durata e calo della fredda (`dhw_drop`). La durata è indicativa. Con `ha-packages/acqua_calda_consumi.yaml` (portata dal flussimetro della casa, contata solo durante il prelievo, e potenza = L/min × 0,06978 × (miscelata − fredda)) compaiono anche la potenza (`dhw_power`) e, per prelievo, per giorno e per periodo, i **litri** e i **kWh** stimati (`dhw_flow`).
 
 `charts: false` lo toglie. Logica in `src/charts-logic.ts`, disegno in `src/charts-dialog.ts`.
 
@@ -153,6 +153,7 @@ In `ha-packages/`, da copiare in `/config/packages/`:
 | `caldaia_contatori.yaml` | accensioni, STAND BY e ore in lavoro di oggi; richiesta di riscaldamento; programma settimanale attivo adesso |
 | `caldaia_assenza.yaml` | spegnimento con nessuno in casa |
 | `caldaia_pellet.yaml`, `caldaia_pellet_serbatoio.yaml` | consumo di pellet stimato e pellet nel serbatoio |
+| `acqua_calda_consumi.yaml` | portata e potenza dell'acqua calda (litri e kWh con due helper «Integrale» e due contatori giornalieri creati dall'interfaccia) |
 | `pompa_solare.yaml` | pompa del collettore accesa o ferma e ore di oggi, dal regolatore solare |
 | `solare_termico.yaml`, `solare_pannello.yaml`, `solare_open_meteo.yaml`, `solare_orizzonte.yaml`, `solare_allsky.yaml`, `solare_allsky_allarme.yaml` | potenza solare, pannello, previsioni, orizzonte e cielo |
 
