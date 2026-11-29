@@ -26,7 +26,6 @@ export interface FieldDef {
 /** Gruppi in cui la finestra raccoglie i blocchi, nell'ordine in cui compaiono. */
 export const SETTINGS_GROUPS: { id: string; title: string; note?: string }[] = [
   { id: "riscaldamento", title: "Caldaia e acqua calda" },
-  { id: "pompe", title: "Pompe" },
   { id: "casa", title: "Quando esci di casa" },
   { id: "taratura", title: "Taratura", note: "Valori che si cambiano di rado: con quelli giusti non serve toccarli." },
 ];
@@ -134,19 +133,6 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
         label: "Modo CLESS",
         hint: "Acceso: accumulo CLESS, senza puffer né pompa di integrazione. Spento: boiler solare e puffer di prima.",
         help: H("Interruttore generale: passa l'impianto dal boiler solare con il puffer all'accumulo CLESS.", "Il giorno della posa del CLESS."),
-      },
-      {
-        kind: "number",
-        entity: "input_number.boiler_solare_delta_alto",
-        label: "Correzione della sonda alta",
-        hint: "Si somma alla sonda ESP32 in cima: confrontala con la S. BOILER della caldaia.",
-        help: H("Gradi che si sommano alla lettura della sonda ESP32 in cima al serbatoio.", "Dopo la posa: con la caldaia ferma da un po', confronta la sonda alta con la S. BOILER della Polygon e correggi la differenza."),
-      },
-      {
-        kind: "number",
-        entity: "input_number.boiler_solare_delta_basso",
-        label: "Correzione della sonda bassa",
-        help: H("Gradi che si sommano alla lettura della sonda ESP32 in fondo al serbatoio.", "Dopo la posa, con il serbatoio fermo da ore: le due sonde dovrebbero segnare quasi lo stesso valore in fondo."),
       },
       {
         kind: "number",
@@ -294,31 +280,6 @@ export const SETTINGS_SECTIONS: SectionDef[] = [
         hint: "Pellet realmente consumato diviso la stima: 1,10 = la stima è bassa del 10 %.",
         help: H("Pellet realmente consumato diviso la stima: 1,10 significa che la stima è bassa del 10 %.", "Dopo aver finito un sacco o una scorta, per allineare la stima alla realtà.", "1,00 finché non hai un confronto."),
       },
-    ],
-  },
-  {
-    id: "pompe",
-    group: "taratura",
-    master: "input_boolean.centralina_pompe_misura_attiva",
-    icon: "mdi:flash-outline",
-    title: "Misura delle pompe",
-    advanced: true,
-    help: H(
-      "Le soglie in watt con cui la scheda capisce se le pompe del collettore e dell'integrazione sono ferme o accese.",
-      "Servono solo se cambi le pompe o il misuratore: altrimenti lasciale come sono.",
-    ),
-    fields: [
-      {
-        kind: "toggle",
-        entity: "input_boolean.centralina_pompe_misura_attiva",
-        label: "Misura della potenza attiva",
-        hint: "Spenta se il misuratore è scollegato: gli indicatori delle pompe spariscono.",
-        help: H("Attiva la lettura della potenza delle pompe. Spenta, gli indicatori delle pompe spariscono.", "Spegnila se il misuratore è scollegato."),
-      },
-      { kind: "number", entity: "input_number.centralina_pompe_w_ferme", label: "Pompe ferme sotto", help: H("Sotto questa potenza le pompe sono considerate ferme.", "Alzala se il misuratore legge un po' anche a pompe ferme.") },
-      { kind: "number", entity: "input_number.centralina_pompe_w_collettore_max", label: "Solo collettore fino a", help: H("Fino a questa potenza è accesa solo la pompa del collettore.", "Si ritara con le misure reali delle due pompe.") },
-      { kind: "number", entity: "input_number.centralina_pompe_w_entrambe_min", label: "Entrambe le pompe da", help: H("Da questa potenza risultano accese entrambe le pompe.", "Si ritara con le misure reali delle due pompe.") },
-      { kind: "number", entity: "input_number.centralina_pompa_integrazione_w_min", label: "Integrazione accesa sopra (Shelly 1PM)", help: H("Sopra questa potenza, misurata dallo Shelly 1PM, la pompa di integrazione è considerata accesa.", "Si ritara se cambi pompa.") },
     ],
   },
   {
@@ -610,8 +571,6 @@ export function sectionSummaryText(sec: Pick<SectionView, "id" | "master" | "cle
     }
     case "pellet":
       return `${bare(g("input_number.caldaia_pellet_kg_h_min"))}–${italianValue(g("input_number.caldaia_pellet_kg_h_max"))} · fattore ${bare(g("input_number.caldaia_pellet_fattore"))}`;
-    case "pompe":
-      return sec.master?.on ? `Pompe ferme sotto ${italianValue(g("input_number.centralina_pompe_w_ferme"))}` : "Misura spenta: gli indicatori delle pompe non compaiono";
     case "solare":
       return `k ${bare(g("input_number.solare_termico_k"))} · inerzia ${italianValue(g("input_number.solare_termico_tau"))} · ${bare(g("input_number.solare_termico_inclinazione"))}° verso ${bare(g("input_number.solare_termico_orientamento"))}°`;
     default: {

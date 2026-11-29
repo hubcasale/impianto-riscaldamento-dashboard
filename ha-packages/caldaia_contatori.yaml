@@ -1,0 +1,50 @@
+# Contatori della caldaia Polygon e richiesta di riscaldamento.
+#
+# Contatori del giorno dallo stato di sensor.casale_stato (START = accensione, STAND BY = spegnimento forzato, WORK = in
+# lavoro): li mostra la sezione caldaia della scheda dell'impianto.
+# binary_sensor.caldaia_richiesta_riscaldamento: il termostato chiama calore (lo usano la gestione dall'accumulo e lo
+# spegnimento per assenza).
+#
+# Dal 29/11/2026 questo file sostituisce caldaia_suggerimento.yaml: il suggerimento di accendere la caldaia per l'acqua
+# calda (pompa di integrazione, boiler solare stimato) non serve piu' col CLESS.
+
+sensor:
+  - platform: history_stats
+    name: Caldaia accensioni oggi
+    unique_id: caldaia_accensioni_oggi
+    entity_id: sensor.casale_stato
+    state: "START"
+    type: count
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Caldaia accensioni ieri
+    unique_id: caldaia_accensioni_ieri
+    entity_id: sensor.casale_stato
+    state: "START"
+    type: count
+    start: "{{ (now() - timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+  - platform: history_stats
+    name: Caldaia STAND BY oggi
+    unique_id: caldaia_stand_by_oggi
+    entity_id: sensor.casale_stato
+    state: "STAND BY"
+    type: count
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Caldaia ore in lavoro oggi
+    unique_id: caldaia_ore_lavoro_oggi
+    entity_id: sensor.casale_stato
+    state: "WORK"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"
+
+template:
+  - binary_sensor:
+      - name: Caldaia richiesta riscaldamento
+        unique_id: caldaia_richiesta_riscaldamento
+        icon: mdi:radiator
+        state: "{{ state_attr('climate.termostato', 'hvac_action') == 'heating' }}"

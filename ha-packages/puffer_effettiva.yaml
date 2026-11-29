@@ -1,0 +1,42 @@
+# Temperatura del puffer (accumulo CLESS) anche senza Internet.
+#
+# sensor.puffer_temperatura_effettiva usa la sonda S. BOILER della caldaia (sensor.casale_temperatura_boiler) finche' c'e';
+# se manca da piu' di input_number.caldaia_puffer_attesa_minuti (5) usa come riserva il puffer alto del regolatore solare
+# (S3 del CS Plus, sensor.solare_termico_boiler_alto), letto dalla centralina del locale caldaia: c'e' anche senza Internet.
+# L'attributo "fonte" dice quale delle due si sta usando.
+#
+# Dal 29/11/2026 questo file sostituisce caldaia_integrazione_blocco.yaml: il blocco della pompa di integrazione con lo
+# Shelly 1PM non serve piu' (col CLESS la pompa di integrazione non c'e', lo Shelly e' stato smontato).
+
+input_number:
+  caldaia_puffer_attesa_minuti:
+    name: Puffer - minuti senza lettura della caldaia prima di usare il regolatore solare
+    min: 1
+    max: 120
+    step: 1
+    unit_of_measurement: min
+    mode: box
+
+template:
+  - sensor:
+      - name: Puffer temperatura effettiva
+        unique_id: puffer_temperatura_effettiva
+        unit_of_measurement: °C
+        device_class: temperature
+        state_class: measurement
+        icon: mdi:thermometer-water
+        availability: >
+          {% set c = states('sensor.casale_temperatura_boiler') %}
+          {% set st = states.sensor.casale_temperatura_boiler %}
+          {% set minuti = ((now() - st.last_changed).total_seconds() / 60) if st is not none else 9999 %}
+          {{ is_number(c) or (is_number(states('sensor.solare_termico_boiler_alto'))
+                              and minuti >= states('input_number.caldaia_puffer_attesa_minuti') | float(5)) }}
+        state: >
+          {% set c = states('sensor.casale_temperatura_boiler') %}
+          {% if is_number(c) %}{{ c | float }}
+          {% else %}{{ states('sensor.solare_termico_boiler_alto') | float(0) | round(1) }}{% endif %}
+        attributes:
+          fonte: "{{ 'caldaia' if is_number(states('sensor.casale_temperatura_boiler')) else 'sonda puffer alto CS Plus' }}"
+          affidabile: >
+            {{ is_number(states('sensor.casale_temperatura_boiler'))
+               or is_number(states('sensor.solare_termico_boiler_alto')) }}

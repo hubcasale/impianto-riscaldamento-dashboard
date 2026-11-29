@@ -1,0 +1,26 @@
+# Pompa del collettore solare: accesa o ferma, e ore di funzionamento di oggi.
+#
+# Dal 29/11/2026 il dato arriva dal regolatore solare RESOL CS Plus (velocita' della pompa letta in VBus dalla centralina
+# del locale caldaia, sensor.solare_pompa). Questo file sostituisce caldaia_pompe_centralina.yaml, che ricavava le pompe
+# dai watt della vecchia centralina Elios (pompa del collettore e pompa di integrazione, non piu' presenti).
+
+template:
+  - binary_sensor:
+      - name: Caldaia pompa collettore attiva
+        unique_id: caldaia_pompa_collettore_attiva
+        icon: mdi:pump
+        device_class: running
+        availability: "{{ has_value('sensor.solare_pompa') }}"
+        delay_on: "00:00:20"
+        delay_off: "00:00:30"
+        state: "{{ states('sensor.solare_pompa') | float(0) > 0 }}"
+
+sensor:
+  - platform: history_stats
+    name: Caldaia pompa collettore ore oggi
+    unique_id: caldaia_pompa_collettore_ore_oggi
+    entity_id: binary_sensor.caldaia_pompa_collettore_attiva
+    state: "on"
+    type: time
+    start: "{{ now().replace(hour=0, minute=0, second=0, microsecond=0) }}"
+    end: "{{ now() }}"

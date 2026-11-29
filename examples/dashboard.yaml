@@ -1,4 +1,4 @@
-# 1) Scheda panoramica dell'impianto (boiler solare + puffer + caldaia).
+# 1) Scheda dell'impianto (accumulo CLESS, caldaia, termostato, stanze).
 #    Con la configurazione minima usa le entità dell'impianto di casa (vedi README).
 type: custom:impianto-overview-card
 title: Impianto acqua calda

@@ -39,10 +39,9 @@ test("preferenze: entità non disponibile", () => {
   assert.equal(v[0].rows[0].value, null);
 });
 
-test("preferenze: la sezione della misura pompe è ripiegata", () => {
+test("preferenze: la misura delle pompe dell'Elios non c'è più", () => {
   const v = buildSettingsView({ "input_number.centralina_pompe_w_ferme": st("15", { min: 0, max: 40, step: 0.5 }) });
-  assert.equal(v[0].title, "Misura delle pompe");
-  assert.equal(v[0].advanced, true);
+  assert.equal(v.some((s) => s.title === "Misura delle pompe"), false);
 });
 
 test("passi: restano nei limiti e senza errori di arrotondamento", () => {
@@ -212,7 +211,7 @@ test("attesa di conferma: il riepilogo e le frasi seguono il valore appena scelt
   assert.match(r.sections[0].notes[0], /da 90 minuti/);
 });
 
-test("preferenze: blocco Accumulo CLESS con l'interruttore generale, la correzione delle sonde e l'avviso", () => {
+test("preferenze: blocco Accumulo CLESS con l'interruttore generale, le docce e l'avviso (senza correzioni delle sonde)", () => {
   const states = {
     "input_boolean.impianto_modo_cless": st("off"),
     "input_number.boiler_solare_delta_alto": st("0.0", { min: -20, max: 20, step: 0.1, unit_of_measurement: "°C" }),
@@ -224,10 +223,10 @@ test("preferenze: blocco Accumulo CLESS con l'interruttore generale, la correzio
   const off = buildSettingsView(states).find((s) => s.id === "cless")!;
   assert.equal(off.master?.entity, "input_boolean.impianto_modo_cless");
   assert.equal(off.master?.on, false);
-  assert.equal(off.rows.length, 5);
+  assert.equal(off.rows.length, 3);
   assert.match(off.summary, /^Spento/);
   assert.match(off.notes[0], /boiler solare/);
-  assert.equal(off.rows.find((r) => r.entity === "input_number.boiler_solare_delta_alto")?.step, 0.1);
+  assert.equal(off.rows.some((r) => r.entity === "input_number.boiler_solare_delta_alto"), false);
   const on = buildSettingsView({ ...states, "input_boolean.impianto_modo_cless": st("on") }).find((s) => s.id === "cless")!;
   assert.match(on.summary, /^Acceso/);
   assert.match(on.notes[0], /accumulo CLESS/);

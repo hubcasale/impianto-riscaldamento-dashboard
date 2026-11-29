@@ -933,7 +933,6 @@ function seasonKey(state) {
 // src/settings-logic.ts
 var SETTINGS_GROUPS = [
   { id: "riscaldamento", title: "Caldaia e acqua calda" },
-  { id: "pompe", title: "Pompe" },
   { id: "casa", title: "Quando esci di casa" },
   { id: "taratura", title: "Taratura", note: "Valori che si cambiano di rado: con quelli giusti non serve toccarli." }
 ];
@@ -1016,19 +1015,6 @@ var SETTINGS_SECTIONS = [
         label: "Modo CLESS",
         hint: "Acceso: accumulo CLESS, senza puffer n\xE9 pompa di integrazione. Spento: boiler solare e puffer di prima.",
         help: H2("Interruttore generale: passa l'impianto dal boiler solare con il puffer all'accumulo CLESS.", "Il giorno della posa del CLESS.")
-      },
-      {
-        kind: "number",
-        entity: "input_number.boiler_solare_delta_alto",
-        label: "Correzione della sonda alta",
-        hint: "Si somma alla sonda ESP32 in cima: confrontala con la S. BOILER della caldaia.",
-        help: H2("Gradi che si sommano alla lettura della sonda ESP32 in cima al serbatoio.", "Dopo la posa: con la caldaia ferma da un po', confronta la sonda alta con la S. BOILER della Polygon e correggi la differenza.")
-      },
-      {
-        kind: "number",
-        entity: "input_number.boiler_solare_delta_basso",
-        label: "Correzione della sonda bassa",
-        help: H2("Gradi che si sommano alla lettura della sonda ESP32 in fondo al serbatoio.", "Dopo la posa, con il serbatoio fermo da ore: le due sonde dovrebbero segnare quasi lo stesso valore in fondo.")
       },
       {
         kind: "number",
@@ -1176,31 +1162,6 @@ var SETTINGS_SECTIONS = [
         hint: "Pellet realmente consumato diviso la stima: 1,10 = la stima \xE8 bassa del 10 %.",
         help: H2("Pellet realmente consumato diviso la stima: 1,10 significa che la stima \xE8 bassa del 10 %.", "Dopo aver finito un sacco o una scorta, per allineare la stima alla realt\xE0.", "1,00 finch\xE9 non hai un confronto.")
       }
-    ]
-  },
-  {
-    id: "pompe",
-    group: "taratura",
-    master: "input_boolean.centralina_pompe_misura_attiva",
-    icon: "mdi:flash-outline",
-    title: "Misura delle pompe",
-    advanced: true,
-    help: H2(
-      "Le soglie in watt con cui la scheda capisce se le pompe del collettore e dell'integrazione sono ferme o accese.",
-      "Servono solo se cambi le pompe o il misuratore: altrimenti lasciale come sono."
-    ),
-    fields: [
-      {
-        kind: "toggle",
-        entity: "input_boolean.centralina_pompe_misura_attiva",
-        label: "Misura della potenza attiva",
-        hint: "Spenta se il misuratore \xE8 scollegato: gli indicatori delle pompe spariscono.",
-        help: H2("Attiva la lettura della potenza delle pompe. Spenta, gli indicatori delle pompe spariscono.", "Spegnila se il misuratore \xE8 scollegato.")
-      },
-      { kind: "number", entity: "input_number.centralina_pompe_w_ferme", label: "Pompe ferme sotto", help: H2("Sotto questa potenza le pompe sono considerate ferme.", "Alzala se il misuratore legge un po' anche a pompe ferme.") },
-      { kind: "number", entity: "input_number.centralina_pompe_w_collettore_max", label: "Solo collettore fino a", help: H2("Fino a questa potenza \xE8 accesa solo la pompa del collettore.", "Si ritara con le misure reali delle due pompe.") },
-      { kind: "number", entity: "input_number.centralina_pompe_w_entrambe_min", label: "Entrambe le pompe da", help: H2("Da questa potenza risultano accese entrambe le pompe.", "Si ritara con le misure reali delle due pompe.") },
-      { kind: "number", entity: "input_number.centralina_pompa_integrazione_w_min", label: "Integrazione accesa sopra (Shelly 1PM)", help: H2("Sopra questa potenza, misurata dallo Shelly 1PM, la pompa di integrazione \xE8 considerata accesa.", "Si ritara se cambi pompa.") }
     ]
   },
   {
@@ -1399,8 +1360,6 @@ function sectionSummaryText(sec, rows) {
     }
     case "pellet":
       return `${bare(g2("input_number.caldaia_pellet_kg_h_min"))}\u2013${italianValue(g2("input_number.caldaia_pellet_kg_h_max"))} \xB7 fattore ${bare(g2("input_number.caldaia_pellet_fattore"))}`;
-    case "pompe":
-      return sec.master?.on ? `Pompe ferme sotto ${italianValue(g2("input_number.centralina_pompe_w_ferme"))}` : "Misura spenta: gli indicatori delle pompe non compaiono";
     case "solare":
       return `k ${bare(g2("input_number.solare_termico_k"))} \xB7 inerzia ${italianValue(g2("input_number.solare_termico_tau"))} \xB7 ${bare(g2("input_number.solare_termico_inclinazione"))}\xB0 verso ${bare(g2("input_number.solare_termico_orientamento"))}\xB0`;
     default: {
@@ -9803,7 +9762,7 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.14";
+var VERSION = "0.5.15";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {

@@ -11,3 +11,4 @@ esphome/firmware/
 *.bak
 *.dismesso-*
 docs/bozze/
+docs/MEMORIA.md
