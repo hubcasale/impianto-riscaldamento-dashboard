@@ -6716,7 +6716,8 @@ var ImpiantoOverviewCard = class extends i4 {
       waiting: thermo.puffer_in_attesa === true,
       showers,
       solarKw,
-      heatingKw: this._n(e5.heating_power)
+      heatingKw: this._n(e5.heating_power),
+      dhwKw: this._n(e5.dhw_power)
     })}
 
         <!-- sonde -->
@@ -6739,8 +6740,8 @@ var ImpiantoOverviewCard = class extends i4 {
         <text x="82" y="190" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">Acqua calda (a)</text>
         <text x="82" y="226" class="t1 b" font-size=${Math.round(28 * fs)} text-anchor="middle">${this._n(e5.puffer) === null ? "\u2013" : `${fmt(this._n(e5.puffer), 1)} \xB0C`}</text>
         <text x="82" y="248" class="t1 b" font-size=${Math.round(13 * fs)} text-anchor="middle">${showers === null ? "(\u2013)" : `\u2248 ${showers} ${showers === 1 ? "doccia" : "docce"}`}</text>
-        ${this._clessProbeLeft("b", this._n(e5.puffer_left_b), 400, 284, 200)}
-        ${this._clessProbeLeft("c", this._n(e5.puffer_left_c), 429, 318, 180)}
+        ${this._clessProbeLeft("b", this._n(e5.puffer_left_b), 400, 304, 200)}
+        ${this._clessProbeLeft("c", this._n(e5.puffer_left_c), 429, 338, 180)}
 
         <text x="528" y="46" class="b s14" fill="#ef4444">Acqua calda</text>
         <text x="528" y="62" class="t2 s13">verso utenze</text>
@@ -6844,17 +6845,14 @@ var ImpiantoOverviewCard = class extends i4 {
             <text x="585" y="133" class="b" font-size="11">Grafici</text>
           </g>`}
 
-      <!-- potenze: solare (entra nell'accumulo) e riscaldamento (esce verso i termosifoni) -->
-      <rect x="491" y="158" width="136" height="50" rx="14" class="card sun" />
-      <text x="507" y="179" class="t2" font-size="13">Solare</text>
-      <text x="613" y="199" class="b" font-size="20" text-anchor="end" fill="#22c55e">${fmt(o6.solarKw, 1)} kW</text>
-      <rect x="491" y="214" width="136" height="50" rx="14" class="card hi" />
-      <text x="507" y="235" class="t2" font-size="13">Riscaldamento</text>
-      <text x="613" y="255" class="b" font-size="20" text-anchor="end" fill="#ef4444">${o6.heatingKw === null ? "\u2013" : `${fmt(o6.heatingKw, 1)} kW`}</text>
+      <!-- potenze: solare (entra nell'accumulo), riscaldamento (esce verso i termosifoni) e acqua calda (esce dalla serpentina sanitaria) -->
+      ${this._kwBox(156, "Solare", o6.solarKw, "#22c55e", "sun")}
+      ${this._kwBox(200, "Riscaldamento", o6.heatingKw, "#ef4444", "hi")}
+      ${this._kwBox(244, "Acqua calda", o6.dhwKw, "#f59e0b", "eta")}
 
       <!-- compensatore: le sonde dei pozzetti b e c (quelle che mancano non compaiono) -->
-      ${this._clessProbe("b", o6.minProbe, 400, 284, 441)}
-      ${this._clessProbe("c", o6.genProbe, 429, 318, 461)}
+      ${this._clessProbe("b", o6.minProbe, 400, 304, 441)}
+      ${this._clessProbe("c", o6.genProbe, 429, 338, 461)}
 
       <!-- impianto di riscaldamento, a sinistra: la pompa spinge l'acqua nella mandata (esce), il ritorno entra -->
       <rect x="188" y="390" width="16" height="12" rx="2" class="stub" />
@@ -6876,6 +6874,13 @@ var ImpiantoOverviewCard = class extends i4 {
       <text x="82" y="506" class="t1 b" font-size="24" text-anchor="middle">${minTxt}</text>
       <text x="82" y="529" class="b" font-size="13" text-anchor="middle" fill=${tag}>${o6.threshold === null ? "blocco spento" : o6.waiting ? `attende ${fmt(o6.threshold, 0)} \xB0C` : `parte sopra ${fmt(o6.threshold, 0)} \xB0C`}</text>
     `;
+  }
+  /** Riquadro di una potenza (kW) nella colonna di destra, alto 40, in cima a `y`. */
+  _kwBox(y3, label, kw, color, cls) {
+    return w`
+      <rect x="491" y=${y3} width="136" height="40" rx="14" class="card ${cls}" />
+      <text x="505" y=${y3 + 16} class="t2" font-size="12">${label}</text>
+      <text x="613" y=${y3 + 34} class="b" font-size="18" text-anchor="end" fill=${color}>${kw === null ? "\u2013" : `${fmt(kw, 1)} kW`}</text>`;
   }
   /**
    * Richiamo di una sonda nel compensatore del CLESS: puntino a un quarto della larghezza dal lato destro, all'altezza `y`, riga spezzata
@@ -9597,7 +9602,7 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.18";
+var VERSION = "0.5.19";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {

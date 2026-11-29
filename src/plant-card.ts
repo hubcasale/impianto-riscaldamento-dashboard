@@ -395,7 +395,7 @@ export class ImpiantoOverviewCard extends LitElement {
           heatingOn: this._yes(e.heat_call) === true,
           minProbe: integOut, genProbe: integIn, boilerProbe: this._n(e.puffer),
           threshold: toNumber(thermo.puffer_soglia as string | null | undefined), waiting: thermo.puffer_in_attesa === true, showers,
-          solarKw, heatingKw: this._n(e.heating_power),
+          solarKw, heatingKw: this._n(e.heating_power), dhwKw: this._n(e.dhw_power),
         })}
 
         <!-- sonde -->
@@ -418,8 +418,8 @@ export class ImpiantoOverviewCard extends LitElement {
         <text x="82" y="190" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">Acqua calda (a)</text>
         <text x="82" y="226" class="t1 b" font-size=${Math.round(28 * fs)} text-anchor="middle">${this._n(e.puffer) === null ? "–" : `${fmt(this._n(e.puffer), 1)} °C`}</text>
         <text x="82" y="248" class="t1 b" font-size=${Math.round(13 * fs)} text-anchor="middle">${showers === null ? "(–)" : `≈ ${showers} ${showers === 1 ? "doccia" : "docce"}`}</text>
-        ${this._clessProbeLeft("b", this._n(e.puffer_left_b), 400, 284, 200)}
-        ${this._clessProbeLeft("c", this._n(e.puffer_left_c), 429, 318, 180)}
+        ${this._clessProbeLeft("b", this._n(e.puffer_left_b), 400, 304, 200)}
+        ${this._clessProbeLeft("c", this._n(e.puffer_left_c), 429, 338, 180)}
 
         <text x="528" y="46" class="b s14" fill="#ef4444">Acqua calda</text>
         <text x="528" y="62" class="t2 s13">verso utenze</text>
@@ -485,6 +485,7 @@ export class ImpiantoOverviewCard extends LitElement {
     /** potenza entrata dal solare e potenza ceduta ai termosifoni (kW) */
     solarKw: number | null;
     heatingKw: number | null;
+    dhwKw: number | null;
   }) {
     const water = "M195 112 H477 A95 95 0 0 1 572 207 V1395 A95 95 0 0 1 477 1490 H195 A95 95 0 0 1 100 1395 V207 A95 95 0 0 1 195 112 Z";
     const silhouette =
@@ -554,17 +555,14 @@ export class ImpiantoOverviewCard extends LitElement {
             <text x="585" y="133" class="b" font-size="11">Grafici</text>
           </g>`}
 
-      <!-- potenze: solare (entra nell'accumulo) e riscaldamento (esce verso i termosifoni) -->
-      <rect x="491" y="158" width="136" height="50" rx="14" class="card sun" />
-      <text x="507" y="179" class="t2" font-size="13">Solare</text>
-      <text x="613" y="199" class="b" font-size="20" text-anchor="end" fill="#22c55e">${fmt(o.solarKw, 1)} kW</text>
-      <rect x="491" y="214" width="136" height="50" rx="14" class="card hi" />
-      <text x="507" y="235" class="t2" font-size="13">Riscaldamento</text>
-      <text x="613" y="255" class="b" font-size="20" text-anchor="end" fill="#ef4444">${o.heatingKw === null ? "–" : `${fmt(o.heatingKw, 1)} kW`}</text>
+      <!-- potenze: solare (entra nell'accumulo), riscaldamento (esce verso i termosifoni) e acqua calda (esce dalla serpentina sanitaria) -->
+      ${this._kwBox(156, "Solare", o.solarKw, "#22c55e", "sun")}
+      ${this._kwBox(200, "Riscaldamento", o.heatingKw, "#ef4444", "hi")}
+      ${this._kwBox(244, "Acqua calda", o.dhwKw, "#f59e0b", "eta")}
 
       <!-- compensatore: le sonde dei pozzetti b e c (quelle che mancano non compaiono) -->
-      ${this._clessProbe("b", o.minProbe, 400, 284, 441)}
-      ${this._clessProbe("c", o.genProbe, 429, 318, 461)}
+      ${this._clessProbe("b", o.minProbe, 400, 304, 441)}
+      ${this._clessProbe("c", o.genProbe, 429, 338, 461)}
 
       <!-- impianto di riscaldamento, a sinistra: la pompa spinge l'acqua nella mandata (esce), il ritorno entra -->
       <rect x="188" y="390" width="16" height="12" rx="2" class="stub" />
@@ -588,6 +586,14 @@ export class ImpiantoOverviewCard extends LitElement {
       <text x="82" y="506" class="t1 b" font-size="24" text-anchor="middle">${minTxt}</text>
       <text x="82" y="529" class="b" font-size="13" text-anchor="middle" fill=${tag}>${o.threshold === null ? "blocco spento" : o.waiting ? `attende ${fmt(o.threshold, 0)} °C` : `parte sopra ${fmt(o.threshold, 0)} °C`}</text>
     `;
+  }
+
+  /** Riquadro di una potenza (kW) nella colonna di destra, alto 40, in cima a `y`. */
+  private _kwBox(y: number, label: string, kw: number | null, color: string, cls: string) {
+    return svg`
+      <rect x="491" y=${y} width="136" height="40" rx="14" class="card ${cls}" />
+      <text x="505" y=${y + 16} class="t2" font-size="12">${label}</text>
+      <text x="613" y=${y + 34} class="b" font-size="18" text-anchor="end" fill=${color}>${kw === null ? "–" : `${fmt(kw, 1)} kW`}</text>`;
   }
 
   /**
