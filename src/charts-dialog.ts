@@ -6,7 +6,7 @@ import type { RoomDef } from "./rooms-logic";
 import {
   CHART_GROUPS, RANGES, allSeries, chartGroups, roomEntityOf, roomsGroup, formatMoment, formatValue, linePath, niceAxis, normalizeValue, parseNumeric, parseStates,
   resample, seriesStats, stateAt, statusSegments, stoveStateColor, timeTicks,
-  drawsIn, drawSummary, drawsByDay, formatMinutes, formatDay,
+  drawsIn, drawSummary, tickLabel, drawsByDay, formatMinutes, formatDay,
   type Axis, type Draw, type GroupDef, type Pt, type RawState, type SeriesDef, type Stats,
 } from "./charts-logic";
 
@@ -316,12 +316,12 @@ export class ImpiantoChartsDialog extends LitElement {
             ? svg`<text class="ax" x=${ml - 6} y=${MT + 4} text-anchor="end">max</text><text class="ax" x=${ml - 6} y=${yBase + 4} text-anchor="end">min</text>`
             : axL?.ticks.map((tv) => {
                 const y = yBase - ((tv - axL.min) / (axL.max - axL.min)) * PLOT_H;
-                return svg`<text class="ax" x=${ml - 6} y=${y + 4} text-anchor="end">${Number.isInteger(tv) ? tv : tv.toFixed(1).replace(".", ",")}</text>`;
+                return svg`<text class="ax" x=${ml - 6} y=${y + 4} text-anchor="end">${tickLabel(tv, axL)}</text>`;
               })}
           ${hasRight && axR
             ? axR.ticks.map((tv) => {
                 const y = yBase - ((tv - axR.min) / (axR.max - axR.min)) * PLOT_H;
-                return svg`<text class="ax" x=${ml + plotW + 6} y=${y + 4}>${Number.isInteger(tv) ? tv : tv.toFixed(1).replace(".", ",")}</text>`;
+                return svg`<text class="ax" x=${ml + plotW + 6} y=${y + 4}>${tickLabel(tv, axR)}</text>`;
               })
             : nothing}
           ${ticks.map(

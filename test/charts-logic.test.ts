@@ -206,3 +206,16 @@ test("prelievi: energia e litri dall'integrale a gradini", () => {
   assert.ok(Math.abs((d[0].kwh ?? 0) - 0.5) < 1e-9);
   assert.ok(Math.abs((drawSummary(d).litres ?? 0) - 18) < 1e-9);
 });
+
+import { tickLabel, niceAxis as niceAxis2 } from "../src/charts-logic";
+
+test("assi: i decimali delle tacche seguono il passo", () => {
+  const small = niceAxis2(0, 0.03, 4);
+  const labels = small.ticks.map((t) => tickLabel(t, small));
+  assert.equal(new Set(labels).size, labels.length, labels.join(" "));
+  assert.equal(tickLabel(0.01, small), "0,01");
+  const big = niceAxis2(20, 60, 5);
+  assert.equal(tickLabel(40, big), "40");
+  const half = niceAxis2(0, 2, 5);
+  assert.equal(tickLabel(0.5, half), "0,5");
+});

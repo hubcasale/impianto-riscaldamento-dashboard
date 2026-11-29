@@ -152,6 +152,14 @@ export interface Axis {
 }
 
 /** Scala con numeri tondi che contiene [min, max]. */
+/** Etichetta di una tacca: tanti decimali quanti ne servono al passo della scala (0,05 → 2 decimali), virgola italiana. */
+export function tickLabel(v: number, ax: Axis): string {
+  const step = ax.ticks.length > 1 ? Math.abs(ax.ticks[1] - ax.ticks[0]) : 1;
+  const dec = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step) - 1e-9));
+  const r = Number(v.toFixed(dec));
+  return (Number.isInteger(r) && dec === 0 ? String(r) : r.toFixed(dec)).replace(".", ",");
+}
+
 export function niceAxis(min: number, max: number, count = 5): Axis {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return { min: 0, max: 1, ticks: [0, 1] };
   if (max - min < 1e-9) {
@@ -332,7 +340,7 @@ const S = {
   allskyIrr: { id: "allskyIrr", entityKey: "allsky_irradiance", label: "Irraggiamento orizzontale (stimato dall'allsky)", unit: "W/m²", color: "#8b5cf6", axis: "l", decimals: 0 },
   allskyCloud: { id: "allskyCloud", entityKey: "allsky_cloud", label: "Copertura nuvolosa (allsky)", unit: "%", color: "#64748b", axis: "r", decimals: 0 },
   dhwHot: { id: "dhwHot", entityKey: "dhw_hot", label: "Acqua calda verso le utenze (miscelata)", unit: "°C", color: "#ef4444", axis: "l", decimals: 1 },
-  dhwPower: { id: "dhwPower", entityKey: "dhw_power", label: "Potenza dell'acqua calda", unit: "kW", color: "#f59e0b", axis: "r", decimals: 1 },
+  dhwPower: { id: "dhwPower", entityKey: "dhw_power", label: "Potenza dell'acqua calda", unit: "kW", color: "#f59e0b", axis: "r", decimals: 2 },
   dhwFlow: { id: "dhwFlow", entityKey: "dhw_flow", label: "Portata dell'acqua calda", unit: "L/min", color: "#14b8a6", axis: "r", decimals: 1 },
   dhwCold: { id: "dhwCold", entityKey: "dhw_cold", label: "Acqua fredda dalla rete", unit: "°C", color: "#3b82f6", axis: "l", decimals: 1 },
   collectorW: { id: "collectorW", entityKey: "collector_power", label: "Alimentazione della centralina solare (pompa collettore)", unit: "W", color: "#84cc16", axis: "r", decimals: 0 },
