@@ -11,6 +11,16 @@ Due schede Lovelace per Home Assistant, pensate per un impianto con **boiler sol
 
 Funzionano sia su tema chiaro che scuro (usano i colori del tema di Home Assistant) e si adattano al telefono.
 
+Nel repository c'è anche la **centralina del locale caldaia** (ESP32-S3 con ESPHome, vedi più sotto): legge il regolatore solare, le sonde dell'impianto e la caldaia in Bluetooth, comanda il consenso della pompa dei termosifoni e funziona anche senza rete e senza Home Assistant.
+
+**Con l'accumulo CLESS** (dalla v0.5.14):
+
+| Schermo largo | Telefono |
+|---|---|
+| ![Accumulo CLESS, tema chiaro](docs/screenshot-cless-chiaro.png) | ![Accumulo CLESS sul telefono, tema scuro](docs/screenshot-cless-telefono-scuro.png) |
+
+**Con il boiler solare e il puffer** (impianto di prima):
+
 ![Tema scuro](docs/screenshot-scuro.png)
 ![Tema chiaro](docs/screenshot-chiaro.png)
 
@@ -19,16 +29,16 @@ Funzionano sia su tema chiaro che scuro (usano i colori del tema di Home Assista
 
 ## Puffer senza Internet
 
-La temperatura del puffer arriva dal cloud Micronova e senza Internet diventa non disponibile. `sensor.puffer_temperatura_effettiva` (in `ha-packages/caldaia_integrazione_blocco.yaml`) usa la lettura della caldaia finché c'è; se manca da più di 5 minuti la ricava dalla sonda ESP32 in ingresso alla serpentina di integrazione con il modello `puffer = T_amb + (sonda − T_amb) / k` (k = 0,753 e T_amb = 19,7 °C, ricavati il 8/10/2026 da 747 letture a pompa in marcia: errore medio 0,8 °C). La sonda legge il puffer solo con la pompa in marcia: a pompa ferma il valore non è affidabile e la regola di blocco/forzatura **non interviene mai**. Sulla scheda il puffer compare con la scritta «stima sonda». Parametri regolabili: minuti di attesa, k e temperatura ambiente.
+`sensor.puffer_temperatura_effettiva` (in `ha-packages/caldaia_integrazione_blocco.yaml`) usa la lettura della caldaia finché c'è; se manca da più di 5 minuti usa come riserva il **puffer alto del regolatore solare** (sonda S3 del RESOL CS Plus, `sensor.solare_termico_boiler_alto`), che arriva dalla centralina del locale caldaia e quindi c'è anche senza Internet. L'attributo `fonte` dice quale delle due si sta usando. (Fino al 29/11/2026 la riserva era una sonda ESP32 sul tubo con un modello di accoppiamento.)
 
 ## Pannello solare sulla scheda
 
 Sotto il puffer da 50 litri la scheda disegna la sagoma del pannello solare, collegata alla serpentina solare del boiler. Il colore segue la temperatura (come il boiler, poi più scuro oltre i 65 °C).
-- **Temperatura mostrata:** la stima del collettore (`sensor.solare_termico_t_collettore_stimata`), ritarata sulle letture reali del display del regolatore e valida sia a pompa ferma sia in marcia. La temperatura **misurata** in ingresso alla serpentina (`sensor.solare_termico_solare_serpentina_ingresso`) è il fluido dopo i tubi, circa 6-7 °C sotto il collettore: compare sui tubi, e diventa il valore del pannello solo se la stima manca.
-- **Sui tubi** compaiono le temperature in ingresso e in uscita della serpentina solare; nel disegno del CLESS le sonde dei pozzetti (b di destra = S. BOILER della caldaia, c di destra = generatore, b di sinistra = minima per il riscaldamento, sonde ESP32 `..._puffer_generatore` e `..._puffer_minima_riscaldamento`).
+- **Temperatura mostrata:** la sonda vera del collettore, S1 del regolatore solare letta in VBus dalla centralina (`sensor.solare_collettore`, impostabile come `collector_temp`). La vecchia stima del collettore è stata tolta il 29/11/2026. La temperatura in ingresso alla serpentina (`sensor.solare_termico_solare_serpentina_ingresso`) compare sul tubo, e diventa il valore del pannello solo se manca la sonda del collettore.
+- **Sui tubi** compaiono le temperature in ingresso e in uscita della serpentina solare.
 - **Massima prevista del giorno** e **massima già raggiunta oggi**: `ha-packages/solare_pannello.yaml`. Il modello usa la previsione oraria di `weather.casale` (nuvolosità, temperatura, umidità), la posizione del sole, l'inclinazione e l'orientamento dei collettori, il modello del collettore già in uso e, nelle prime ore, l'**irraggiamento misurato adesso** (rapporto fra irraggiamento sul piano e cielo sereno, con peso che scende in circa 2 ore). La massima prevista non scende mai sotto quella già raggiunta. È una stima del collettore a pompa ferma: con la pompa in marcia il fluido misurato resta più freddo.
 - Entità nuove: `sensor.solare_pannello_temperatura`, `sensor.solare_pannello_massima_prevista`, `sensor.solare_pannello_massima_oggi`, `sensor.solare_previsione_oraria`. Il fattore `input_number.solare_pannello_fattore_sereno` (1,00) calibra l'irraggiamento a cielo sereno.
-- **Telefono:** sotto il boiler compare una fascia con il puffer e il pannello, con le scritte più grandi (le temperature in ingresso e in uscita delle serpentine sono indicate con le frecce → e ←). Sulla scheda larga i tubi riportano solo le temperature; la tessera «Solare» a sinistra mostra i kW.
+- **Telefono:** col boiler solare sotto il disegno compare una fascia con il puffer e il pannello, con le scritte più grandi. Col CLESS il pannello resta piccolo, in basso a destra dell'accumulo, anche sul telefono.
 
 ## Stima del consumo di pellet
 
@@ -177,7 +187,8 @@ Le schede leggono sensori che qui sono forniti come esempio:
 - `ha-packages/caldaia_pompe_centralina.yaml`: dalla potenza totale della centralina solare (`sensor.garage_centralina_solare_pompe_potenza`) ricava quale pompa gira (ferme sotto 15 W, solo collettore fino a 42 W, solo integrazione tra 42 e 65 W, entrambe da 65 W; soglie modificabili, tarate sulle misure del 5/10/2026) e le ore di funzionamento di oggi.
 - `ha-packages/caldaia_accensione_rapida.yaml`: pulsante **Avvia caldaia** per quando serve acqua calda e la Polygon è spenta,
   con spegnimento automatico (vedi sotto) e la stima `sensor.caldaia_acqua_pronta_tra`.
-- `esphome/solare-termico.yaml`: ESP32 con ADS1115 e sonde NTC 10k B3950 (serpentine) e due sonde sul boiler.
+- `esphome/solare-termico.yaml`: la vecchia scheda delle sonde (ESP32 con ADS1115), sostituita dalla centralina il 29/11/2026.
+- `esphome/centralina-caldaia.yaml`, `esphome/display-centralina.yaml`, `esphome/components/nobis_ble/`: la centralina del locale caldaia e il suo display (vedi sopra).
 
 ## Stanze: temperatura e umidità
 
@@ -203,7 +214,10 @@ La scheda si può usare anche da sola: `type: custom:impianto-rooms-card` (opzio
 
 Con l'accumulo REQ.A CLESS al posto del boiler solare da 200 L e del puffer da 50 L si accende `input_boolean.impianto_modo_cless` (pacchetto `ha-packages/impianto_cless.yaml`). Da acceso:
 
-- la scheda disegna l'accumulo senza puffer, senza serpentina e pompa di integrazione e senza il pulsante di accensione rapida; al posto dell'«Acqua pronta in» mostra il setpoint della sonda S. BOILER, e la finestra «Stato» parla della sonda S. BOILER invece del puffer;
+- la scheda disegna l'accumulo senza puffer, senza serpentina e pompa di integrazione e senza il pulsante di accensione rapida, e la finestra «Stato» parla della sonda S. BOILER invece del puffer. Il disegno (v0.5.14):
+  - **a sinistra**, dall'alto: *Alto (S3)* e *Acqua calda (a)* (la sonda S. BOILER della caldaia, con le docce stimate), ciascuno con il richiamo al suo punto dell'accumulo; poi *b* e *c* del **lato riscaldamento** (`puffer_left_b`, `puffer_left_c`: le sonde della caldaia nei pozzetti di sinistra, vuote finché non vengono montate); sotto i termosifoni il riquadro **Minima (b)** con la soglia «parte sopra 40 °C» (arancione quando il riscaldamento aspetta il puffer); in basso *Basso (S2)*;
+  - **a destra**, dall'alto: i pulsanti *Stato* e *Grafici*, le potenze **Solare** e **Riscaldamento** in kW (`solar_power`, `heating_power` = `sensor.termosifoni_potenza`), poi *b* e *c* del **lato caldaia** (`coil_integ_out`, `coil_integ_in`); i tubi della caldaia e, in basso, il pannello solare con la temperatura del collettore sotto il titolo;
+  - i richiami di b e c hanno la riga spezzata e i puntini a un quarto della larghezza dell'accumulo, simmetrici rispetto all'asse; una sonda che non manda valori resta con il trattino (lato riscaldamento) o non compare (lato caldaia);
 - il modello del serbatoio passa a 510 L (zona alta circa il 45 %), le correzioni delle sonde ESP32 vanno a 0 (da rifare confrontando la sonda alta con la S. BOILER) e le docce si contano sopra i 47 °C (la serpentina sanitaria non raffredda l'accumulo oltre quella soglia): con la cima a 65 °C sono circa 4, non 12 come col conto da boiler a serbatoio;
 - la salvaguardia delle partenze inutili, il blocco della pompa di integrazione e la misura del tempo per l'acqua pronta si fermano (la caldaia resta sempre accesa per l'acqua calda);
 - se la caldaia resta spenta più di 20 minuti (regolabile) senza programma settimanale e con qualcuno in casa arriva un avviso sul telefono; non viene riaccesa da sola.
@@ -212,6 +226,19 @@ Con l'accumulo REQ.A CLESS al posto del boiler solare da 200 L e del puffer da 5
 Nelle Preferenze, col modo CLESS acceso, il blocco **Gestione dall'accumulo** (interruttore e le due soglie) è accanto a quello dell'accumulo; il campo del setpoint della caldaia diventa «Set boiler (sonda S. BOILER)» con una nota sull'isteresi dell'acqua. I blocchi del vecchio impianto (salvaguardia delle accensioni, richiesta di acqua calda, pompa di integrazione) sono stati tolti dalle preferenze: le loro helper e i pacchetti restano in Home Assistant, ma non si comandano più da qui.
 
 L'interruttore, le correzioni delle due sonde, la soglia delle docce e l'avviso di caldaia spenta stanno nelle **Preferenze impianto → Accumulo CLESS** (l'interruttore è nell'intestazione del blocco). Da spento torna tutto com'era (200 L, 50 %, correzioni +4 e +3 °C). Senza il pacchetto, o con il modo spento, la scheda non cambia.
+
+## Centralina del locale caldaia (ESPHome)
+
+`esphome/centralina-caldaia.yaml` è il firmware della scheda rev D (ESP32-S3, modulo Ethernet W5500, ADS1115, KiCad in `hardware/centralina-locale-caldaia/`). L'idea è una centralina che **funziona da sola** anche se cadono la rete o Home Assistant; Home Assistant ne legge i valori e la usa per i comandi.
+
+- **Regolatore solare** RESOL DeltaSol CS Plus via VBus (componente `vbus` di ESPHome): collettore, puffer basso e alto, ritorno al collettore, velocità della pompa, ore e calore. In Home Assistant queste sonde hanno preso gli id delle vecchie (`sensor.solare_termico_boiler_alto`, `sensor.garage_solare_termico_boiler_basso`, `sensor.solare_termico_solare_serpentina_uscita`) e lo storico continua.
+- **Sei sonde NTC 10k** (connettore D-sub 15, colori e posizioni in `docs/riepilogo-collegamenti-centralina.pdf`): ingresso della serpentina solare, pozzetto b (la sonda del consenso), mandata e ritorno dei termosifoni, acqua calda miscelata e fredda alla valvola miscelatrice.
+- **Consenso della pompa dei termosifoni**: il relè 1 è collegato su **COM–NC**, quindi a centralina spenta la pompa segue il cronotermostato come prima; la centralina la **blocca** soltanto quando il pozzetto b è sotto 40 °C (libera sopra 42 °C), modo Automatico o Manuale. Il Finder sul filo del cronotermostato dice alla centralina quando c'è chiamata. Il relè 2 (consenso alla caldaia) è montato ma non ancora collegato.
+- **Caldaia in Bluetooth diretto** (componente locale `esphome/components/nobis_ble/`, protocollo Micronova del modulo T009): la centralina legge i registri della caldaia ogni 30 s e, con le azioni `nobis_registri` e `nobis_comando`, fa da ponte per l'integrazione `aguaiot_hubcasale` nella modalità «Tramite la centralina» (al posto del proxy Bluetooth). Sensori diagnostici del segnale Bluetooth.
+- **Acqua calda**: dalla velocità con cui scende la sonda dell'acqua fredda la centralina riconosce i **prelievi** (`binary_sensor` «Acqua calda: prelievo», con la fredda minima e il calo dell'ultimo prelievo). Riconosce l'inizio, non la fine: la durata non si misura.
+- **Termosifoni**: «Termosifoni differenza» (mandata − ritorno) vale solo con la pompa in moto da almeno 3 minuti; la pompa (Ebara EGO W1 25/60-130) ha uno Shelly EM Mini Gen4 in serie (`sensor.pompa_riscaldamento_potenza`, schema `docs/schema-shelly-pompa.svg`) per stimarne la portata e quindi la potenza ceduta ai termosifoni.
+- **Display** (`esphome/display-centralina.yaml`, ELEGOO 2,8" con LVGL): riceve una riga di dati in seriale ogni 2 secondi e mostra le pagine Schema, Solare, Caldaia, Impianto e Preferenze; dalla pagina Impianto si comanda il consenso della pompa.
+- **Guardiano della rete**: se la rete c'era e manca da 3 minuti la scheda si riavvia (il modulo W5500 può bloccarsi per un disturbo).
 
 ## Pulsante «Stato»
 
@@ -267,6 +294,10 @@ Lo spegnimento avviene solo in ECO STOP, mai durante START o WORK. Un tocco su *
 - [`docs/MEMORIA.md`](docs/MEMORIA.md): come funziona il sistema, scelte fatte, entità, cose da verificare.
 - [`docs/schema-cablaggio.png`](docs/schema-cablaggio.png): schema dei collegamenti dello Shelly 1PM sulla pompa di integrazione (Elios OUT2 come segnale).
 - [`docs/funzionamento.png`](docs/funzionamento.png): diagramma di flusso (accensione rapida, spegnimento, salvaguardia, misura dei tempi).
+- [`docs/riepilogo-collegamenti-centralina.pdf`](docs/riepilogo-collegamenti-centralina.pdf): collegamenti della centralina (alimentazione, VBus, sonde con i colori dei fili, relè, Finder, display).
+- [`docs/schema-impianto-sonde.pdf`](docs/schema-impianto-sonde.pdf): dove stanno le sonde nell'impianto.
+- [`docs/schema-shelly-pompa.svg`](docs/schema-shelly-pompa.svg): Shelly in serie sulla pompa dei termosifoni (a monte del cronotermostato).
+- `hardware/`: scheda KiCad della centralina, supporti e custodie da stampare (display, relè DIN, scheda VBus).
 
 ## Sviluppo
 
@@ -287,7 +318,7 @@ npm run build:dev   # dev/bundle.js, poi apri dev/index.html nel browser
 - La scrittura dei **giorni** e degli **orari** passa dal cloud Micronova: va provata sulla propria caldaia
   (conviene su un programma libero, con il cronotermostato spento).
 - La stima delle **docce** e le temperature "stimate" dipendono dalla taratura delle sonde.
-- Niente editor visivo per ora: la configurazione è in YAML.
+- La scheda dell'impianto ha l'editor visivo (sezioni, pulsanti, stanze, entità); la scheda della programmazione si configura in YAML.
 
 ## Licenza
 

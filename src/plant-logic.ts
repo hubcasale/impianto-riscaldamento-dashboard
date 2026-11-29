@@ -246,9 +246,9 @@ export function collectorPumpPill(running: boolean | null, watts: number | null)
 
 /** Cosa mostra la sagoma del pannello solare. */
 export interface PanelModel {
-  /** temperatura da mostrare (la stima del collettore; la misurata in ingresso solo se manca la stima) */
+  /** temperatura da mostrare (la sonda del collettore; la misurata in ingresso solo se manca) */
   value: number | null;
-  source: "misurata" | "stimata" | "nd";
+  source: "misurata" | "collettore" | "nd";
   /** descrizione breve sotto il valore */
   caption: string;
   /** massima prevista di oggi, solo se ha senso mostrarla */
@@ -272,15 +272,16 @@ export function panelModel(
 ): PanelModel {
   let value: number | null = null;
   let source: PanelModel["source"] = "nd";
+  // dal 29/11/2026 il terzo valore e' la sonda vera del collettore (S1 del regolatore solare), non piu' una stima
   if (estimated !== null) {
     value = estimated;
-    source = "stimata";
+    source = "collettore";
   } else if (pumpOn === true && measured !== null) {
     value = measured;
     source = "misurata";
   }
   const caption =
-    source === "misurata" ? "misurata (ingresso)" : source === "stimata" ? (pumpOn === true ? "stimata · in marcia" : pumpOn === false ? "stimata · pompa ferma" : "stimata") : "non disponibile";
+    source === "misurata" ? "misurata (ingresso)" : source === "collettore" ? (pumpOn === true ? "collettore · pompa in marcia" : "collettore") : "non disponibile";
   const pred = maxPredicted !== null && maxToday !== null ? Math.max(maxPredicted, maxToday) : maxPredicted;
   return { value, source, caption, maxPredicted: pred, maxToday };
 }

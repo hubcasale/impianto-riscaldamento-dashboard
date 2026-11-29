@@ -875,12 +875,12 @@ function panelModel(pumpOn, measured, estimated, maxPredicted, maxToday) {
   let source = "nd";
   if (estimated !== null) {
     value = estimated;
-    source = "stimata";
+    source = "collettore";
   } else if (pumpOn === true && measured !== null) {
     value = measured;
     source = "misurata";
   }
-  const caption = source === "misurata" ? "misurata (ingresso)" : source === "stimata" ? pumpOn === true ? "stimata \xB7 in marcia" : pumpOn === false ? "stimata \xB7 pompa ferma" : "stimata" : "non disponibile";
+  const caption = source === "misurata" ? "misurata (ingresso)" : source === "collettore" ? pumpOn === true ? "collettore \xB7 pompa in marcia" : "collettore" : "non disponibile";
   const pred = maxPredicted !== null && maxToday !== null ? Math.max(maxPredicted, maxToday) : maxPredicted;
   return { value, source, caption, maxPredicted: pred, maxToday };
 }
@@ -5546,8 +5546,9 @@ var DEFAULT_ENTITIES = {
   boiler_top: "sensor.boiler_solare_alto_stimato",
   boiler_bottom: "sensor.boiler_solare_basso_stimato",
   solar_power: "sensor.solare_termico_potenza",
+  heating_power: "sensor.termosifoni_potenza",
   cless_mode: "input_boolean.impianto_modo_cless",
-  collector_temp: "sensor.solare_termico_t_collettore_stimata",
+  collector_temp: "sensor.solare_collettore",
   puffer: "sensor.casale_temperatura_boiler",
   stove_state: "sensor.casale_stato",
   season: "sensor.garage_casale_stagione",
@@ -5601,6 +5602,8 @@ var DEFAULT_ENTITIES = {
   panel_max: "sensor.solare_pannello_massima_prevista",
   panel_max_today: "sensor.solare_pannello_massima_oggi",
   puffer_effective: "sensor.puffer_temperatura_effettiva",
+  puffer_left_b: "",
+  puffer_left_c: "",
   thermo_mode: "sensor.termostato_riscaldamento_modalita",
   heat_call: "binary_sensor.termostato_riscaldamento_sta_scaldando",
   gti_station: "sensor.solare_termico_irraggiamento_sul_piano",
@@ -5639,6 +5642,8 @@ var ENTITY_GROUPS = [
       { key: "puffer_effective", label: "Puffer: temperatura effettiva" },
       { key: "coil_integ_in", label: "Puffer: pozzetto c (generatore)" },
       { key: "coil_integ_out", label: "Puffer: pozzetto b (minima riscaldamento)" },
+      { key: "puffer_left_b", label: "CLESS: pozzetto b lato riscaldamento (sonda della caldaia)" },
+      { key: "puffer_left_c", label: "CLESS: pozzetto c lato riscaldamento (sonda della caldaia)" },
       { key: "cless_mode", label: "Interruttore \xABaccumulo CLESS\xBB" },
       { key: "eta", label: "Acqua pronta tra (minuti)" }
     ]
@@ -5650,6 +5655,7 @@ var ENTITY_GROUPS = [
     items: [
       { key: "collector_temp", label: "Temperatura del collettore" },
       { key: "solar_power", label: "Potenza solare" },
+      { key: "heating_power", label: "Potenza del riscaldamento (termosifoni)" },
       { key: "coil_solar_in", label: "Serpentina solare: ingresso" },
       { key: "coil_solar_out", label: "Serpentina solare: uscita" },
       { key: "collector_pump", label: "Pompa del collettore in funzione" },
@@ -6686,7 +6692,7 @@ var ImpiantoOverviewCard = class extends i4 {
     const s2y = cless ? 614 : short ? 536 : 640;
     const kwy = cless ? 530 : short ? 616 : 728;
     const panIn = short ? "M598 440 H520 V512 H440" : cless ? "M536 548 H456" : "M598 500 H520 V560 H440";
-    const panOut = short ? "M440 536 H548 V492 H598" : cless ? "M456 636 H578 V614" : "M440 656 H548 V552 H598";
+    const panOut = short ? "M440 536 H548 V492 H598" : cless ? "M456 636 H532" : "M440 656 H548 V552 H598";
     return b2`
       <svg class=${this._narrow ? "boiler narrow" : "boiler"} viewBox=${viewBox} role="img" aria-label=${cless ? "Accumulo CLESS" : "Boiler solare"}>
         <defs>
@@ -6711,8 +6717,8 @@ var ImpiantoOverviewCard = class extends i4 {
         </defs>
 
         <!-- tubi -->
-        <path d=${cless ? "M305 108 V50 H540" : "M420 135 H520 V95"} class="pipe hot" />
-        <path d=${cless ? "M335 108 V72 H540" : `M420 ${745 - d12} H520 V${775 - d12}`} class="pipe cold" />
+        <path d=${cless ? "M305 108 V50 H522" : "M420 135 H520 V95"} class="pipe hot" />
+        <path d=${cless ? "M335 108 V72 H522" : `M420 ${745 - d12} H520 V${775 - d12}`} class="pipe cold" />
         ${cless ? A : w`<g class="pufgroup">
           <path d="M440 208 H575" class="pipe hot thin" />
           <path d="M440 ${short ? 236 : 268} H520 V315 H575" class="pipe warm thin" />
@@ -6735,7 +6741,9 @@ var ImpiantoOverviewCard = class extends i4 {
       boilerProbe: this._n(e5.puffer),
       threshold: toNumber(thermo.puffer_soglia),
       waiting: thermo.puffer_in_attesa === true,
-      showers
+      showers,
+      solarKw,
+      heatingKw: this._n(e5.heating_power)
     }) : w`
         <rect x="200" y="100" width="240" height=${660 - d12} rx="52" fill="url(#iso)" class="outline" />
         <rect x="222" y="122" width="196" height=${616 - d12} rx="38" fill="url(#acqua)" />
@@ -6763,10 +6771,13 @@ var ImpiantoOverviewCard = class extends i4 {
 
         <!-- sonde -->
         <circle cx="222" cy="168" r="8" class="probe" />
-        <line x1="214" y1="168" x2="150" y2="168" class="lead" />
+        ${cless ? w`<polyline points="150,128 184,128 214,168" class="lead" fill="none" />
+        <rect x="14" y="96" width="136" height="64" rx="14" class="card hi" />
+        <text x="82" y="116" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Alto (S3)</text>
+        <text x="82" y="148" class="b" font-size=${Math.round(26 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>` : w`<line x1="214" y1="168" x2="150" y2="168" class="lead" />
         <rect x="14" y="132" width="136" height="72" rx="14" class="card hi" />
         <text x="82" y="154" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Alto (S3)</text>
-        <text x="82" y="190" class="b" font-size=${Math.round(27 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>
+        <text x="82" y="190" class="b" font-size=${Math.round(27 * fs)} text-anchor="middle" fill="#ef4444">${fmt(top, 1)} °C</text>`}
 
         <circle cx="222" cy=${(cless ? 650 : 676) - d12} r="8" class="probe" />
         <line x1="214" y1=${(cless ? 650 : 676) - d12} x2="150" y2=${(cless ? 650 : 676) - d12} class="lead" />
@@ -6775,23 +6786,14 @@ var ImpiantoOverviewCard = class extends i4 {
         <text x="82" y=${s2y + 58} class="b" font-size=${Math.round(27 * fs)} text-anchor="middle" fill="#3b82f6">${fmt(bottom, 1)} °C</text>
 
         <!-- stima e pulsante -->
-        ${cless ? w`<rect x="14" y="216" width="136" height="68" rx="14" class="card eta" />
-        <text x="82" y="235" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">Caldaia imposta a</text>
-        <text x="82" y="264" class="t1 b" font-size=${Math.round(28 * fs)} text-anchor="middle">${this._n(e5.set_boiler) === null ? "\u2013" : `${fmt(this._n(e5.set_boiler), 0)} \xB0C`}</text>
-        <text x="82" y="278" class="t2" font-size="11" text-anchor="middle">sonda S. BOILER</text>
-        ${this._config.summary === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Stato dell'impianto" @click=${() => this._openInfo()}
-              @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openInfo()}>
-              <rect x="14" y="292" width="66" height="44" rx="14" class="infobg" />
-              <circle cx="28" cy="314" r="7" class="infoc" />
-              <text x="28" y="317.5" class="b" font-size="10" text-anchor="middle">i</text>
-              <text x="40" y="319" class="b" font-size="12">Stato</text>
-            </g>`}
-        ${this._config.charts === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Grafici" @click=${() => this._openCharts()}
-              @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openCharts()}>
-              <rect x="84" y="292" width="66" height="44" rx="14" class="infobg" />
-              <polyline points="90,320 95,311 99,316 105,306" class="infoc" />
-              <text x="108" y="319" class="b" font-size="11">Grafici</text>
-            </g>`}` : w`        <rect x="14" y="224" width="136" height="104" rx="14" class="card eta" />
+        ${cless ? w`<polyline points="150,214 184,214 214,280" class="lead" fill="none" />
+        <circle cx="222" cy="280" r="8" class="probe" />
+        <rect x="14" y="170" width="136" height="88" rx="14" class="card eta" />
+        <text x="82" y="190" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">Acqua calda (a)</text>
+        <text x="82" y="226" class="t1 b" font-size=${Math.round(28 * fs)} text-anchor="middle">${this._n(e5.puffer) === null ? "\u2013" : `${fmt(this._n(e5.puffer), 1)} \xB0C`}</text>
+        <text x="82" y="248" class="t1 b" font-size=${Math.round(13 * fs)} text-anchor="middle">${showers === null ? "(\u2013)" : `\u2248 ${showers} ${showers === 1 ? "doccia" : "docce"}`}</text>
+        ${this._clessProbeLeft("b", this._n(e5.puffer_left_b), 400, 284, 200)}
+        ${this._clessProbeLeft("c", this._n(e5.puffer_left_c), 429, 318, 180)}` : w`        <rect x="14" y="224" width="136" height="104" rx="14" class="card eta" />
         <text x="82" y="248" class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">${cless ? "Caldaia imposta a" : "Acqua pronta in"}</text>
         <text x="82" y="292" class="t1 b" font-size=${Math.round(34 * fs)} text-anchor="middle">${cless ? this._n(e5.set_boiler) === null ? "\u2013" : `${fmt(this._n(e5.set_boiler), 0)} \xB0C` : etaText(eta)}</text>
         <text x="82" y="314" class="t2" font-size=${Math.round(13 * fs)} text-anchor="middle">${cless ? "sonda S. BOILER" : eta === 0 ? "gi\xE0 a temperatura" : eta === null ? "" : "stima media"}</text>
@@ -6815,21 +6817,21 @@ var ImpiantoOverviewCard = class extends i4 {
               <text x="102" y=${340 + btnH + 94} class="b" font-size=${Math.round(17 * fs)} text-anchor="middle">Grafici</text>
             </g>`}`}
 
-        <!-- solare -->
-        <rect x="14" y=${kwy} width="136" height="72" rx="14" class="card sun" />
+        <!-- solare (col CLESS sta a destra, sotto Stato e Grafici, insieme alla potenza del riscaldamento) -->
+        ${cless ? A : w`<rect x="14" y=${kwy} width="136" height="72" rx="14" class="card sun" />
         <text x="82" y=${kwy + 24} class="t2" font-size=${Math.round(14 * fs)} text-anchor="middle">Solare</text>
-        <text x="82" y=${kwy + 58} class="b" font-size=${Math.round(24 * fs)} text-anchor="middle" fill="#22c55e">${fmt(solarKw, 1)} kW</text>
+        <text x="82" y=${kwy + 58} class="b" font-size=${Math.round(24 * fs)} text-anchor="middle" fill="#22c55e">${fmt(solarKw, 1)} kW</text>`}
 
-        <text x=${cless ? 548 : 532} y=${cless ? 46 : 80} class="b s14" fill="#ef4444">Acqua calda</text>
-        <text x=${cless ? 548 : 532} y=${cless ? 62 : 98} class="t2 s13">verso utenze</text>
-        ${cless ? w`<text x="548" y="78" class="b s14" fill="#3b82f6">Acqua fredda</text><text x="548" y="94" class="t2 s13">dalla rete</text>` : A}
+        <text x=${cless ? 528 : 532} y=${cless ? 46 : 80} class="b s14" fill="#ef4444">Acqua calda</text>
+        <text x=${cless ? 528 : 532} y=${cless ? 62 : 98} class="t2 s13">verso utenze</text>
+        ${cless ? w`<text x="528" y="78" class="b s14" fill="#3b82f6">Acqua fredda</text><text x="528" y="94" class="t2 s13">dalla rete</text>` : A}
         ${cless ? A : w`<text x="532" y=${796 - d12} class="b s14" fill="#3b82f6">Acqua fredda</text>
         <text x="532" y=${814 - d12} class="t2 s13">dalla rete</text>`}
 
         ${cless ? A : w`<g class="pufgroup">${this._pufferShape(puffer, pufferEstimated)}</g>`}
 
         <!-- pannello solare e circuito del collettore -->
-        <g class="pufgroup pannello">
+        <g class=${cless ? "pannello" : "pufgroup pannello"}>
           <path d=${panIn} class="pipe hot thin" />
           <path d=${panOut} class="pipe cold thin" />
           ${collectorOn ? w`<path d=${panIn} class="coilflow" /><path d=${panOut} class="coilflow" />` : A}
@@ -6838,7 +6840,7 @@ var ImpiantoOverviewCard = class extends i4 {
           <g transform=${short ? "translate(0 -60)" : "translate(0 0)"}>${this._panelShape(panel, panelFill, cless)}</g>
         </g>
       </svg>
-      ${this._narrow ? w`<svg class="boiler mini" viewBox="0 0 640 330" role="img" aria-label="Puffer e pannello solare">
+      ${this._narrow && !cless ? w`<svg class="boiler mini" viewBox="0 0 640 330" role="img" aria-label="Puffer e pannello solare">
             ${cless ? A : w`<g transform="translate(-480 -140)">${this._pufferShape(puffer, pufferEstimated)}</g>
             <text x="150" y="236" class="tv">${integIn !== null ? `\u2192 ${fmt(integIn, 1)} \xB0C` : ""}</text>
             <text x="150" y="266" class="tv">${integOut !== null ? `\u2190 ${fmt(integOut, 1)} \xB0C` : ""}</text>`}
@@ -6913,18 +6915,37 @@ var ImpiantoOverviewCard = class extends i4 {
       <rect x="328" y="98" width="14" height="12" rx="2" class="stub" />
 
       <!-- attacchi della caldaia, a destra: mandata (entra) e ritorno (esce); il tratteggio segue il verso dell'acqua: la mandata va dalla caldaia verso l'accumulo -->
-      <path d="M456 396 H500" class="pipe hot thin" />
-      <path d="M456 426 H500" class="pipe cold thin" />
+      <path d="M456 396 H572" class="pipe hot thin" />
+      <path d="M456 426 H572" class="pipe cold thin" />
       <polygon points="486,389 470,396 486,403" fill="#ef4444" />
       <polygon points="470,419 486,426 470,433" fill="#3b82f6" />
-      ${o6.boilerOn ? w`<path d="M500 396 H456" class="coilflow" /><path d="M456 426 H500" class="coilflow" />` : A}
-      <text x="506" y="274" class="b" font-size="13" fill="#fb923c">Caldaia</text>
-      <rect x="506" y="282" width="136" height="90" rx="14" class="card eta" />
-      <text x="574" y="304" class="t2" font-size="13" text-anchor="middle">Puffer acqua calda</text>
-      <text x="574" y="334" class="t1 b" font-size="27" text-anchor="middle">${o6.boilerProbe === null ? "\u2013" : `${fmt(o6.boilerProbe, 1)} \xB0C`}</text>
-      <text x="574" y="358" class="t1 b" font-size="14" text-anchor="middle">${o6.showers === null ? "(\u2013)" : `\u2248 ${o6.showers} ${o6.showers === 1 ? "doccia" : "docce"}`}</text>
-      <text x="506" y="401" class="t1 b" font-size="17">${o6.minProbe === null ? "\u2013" : `${fmt(o6.minProbe, 1)} \xB0C`}</text>
-      <text x="506" y="431" class="t1 b" font-size="17">${o6.genProbe === null ? "\u2013" : `${fmt(o6.genProbe, 1)} \xB0C`}</text>
+      ${o6.boilerOn ? w`<path d="M572 396 H456" class="coilflow" /><path d="M456 426 H572" class="coilflow" />` : A}
+      <text x="580" y="416" class="b" font-size="14" fill="#fb923c">Caldaia</text>
+      ${this._config.summary === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Stato dell'impianto" @click=${() => this._openInfo()}
+            @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openInfo()}>
+            <rect x="491" y="106" width="66" height="44" rx="14" class="infobg" />
+            <circle cx="505" cy="128" r="7" class="infoc" />
+            <text x="505" y="131.5" class="b" font-size="10" text-anchor="middle">i</text>
+            <text x="516" y="133" class="b" font-size="12">Stato</text>
+          </g>`}
+      ${this._config.charts === false ? A : w`<g class="btn info" role="button" tabindex="0" aria-label="Grafici" @click=${() => this._openCharts()}
+            @keydown=${(ev) => (ev.key === "Enter" || ev.key === " ") && this._openCharts()}>
+            <rect x="561" y="106" width="66" height="44" rx="14" class="infobg" />
+            <polyline points="567,134 572,125 576,130 582,120" class="infoc" />
+            <text x="585" y="133" class="b" font-size="11">Grafici</text>
+          </g>`}
+
+      <!-- potenze: solare (entra nell'accumulo) e riscaldamento (esce verso i termosifoni) -->
+      <rect x="491" y="158" width="136" height="50" rx="14" class="card sun" />
+      <text x="507" y="179" class="t2" font-size="13">Solare</text>
+      <text x="613" y="199" class="b" font-size="20" text-anchor="end" fill="#22c55e">${fmt(o6.solarKw, 1)} kW</text>
+      <rect x="491" y="214" width="136" height="50" rx="14" class="card hi" />
+      <text x="507" y="235" class="t2" font-size="13">Riscaldamento</text>
+      <text x="613" y="255" class="b" font-size="20" text-anchor="end" fill="#ef4444">${o6.heatingKw === null ? "\u2013" : `${fmt(o6.heatingKw, 1)} kW`}</text>
+
+      <!-- compensatore: le sonde dei pozzetti b e c (quelle che mancano non compaiono) -->
+      ${this._clessProbe("b", o6.minProbe, 400, 284, 441)}
+      ${this._clessProbe("c", o6.genProbe, 429, 318, 461)}
 
       <!-- impianto di riscaldamento, a sinistra: la pompa spinge l'acqua nella mandata (esce), il ritorno entra -->
       <rect x="188" y="390" width="16" height="12" rx="2" class="stub" />
@@ -6939,10 +6960,38 @@ var ImpiantoOverviewCard = class extends i4 {
         <rect x="22" y="380" width="42" height="62" rx="7" class="radbody" />
         ${[32, 41, 50, 59].map((x2) => w`<line x1=${x2} y1="386" x2=${x2} y2="436" class="radfin" />`)}
       </g>
-      <text x="43" y="372" class="t2" font-size="11" text-anchor="middle">Impianto</text>
-      <text x="14" y="462" class="t2" font-size="11">Minima (b): ${minTxt}</text>
-      <text x="14" y="477" class="b" font-size="12" fill=${tag}>${o6.threshold === null ? "blocco riscaldamento spento" : o6.waiting ? `attende ${fmt(o6.threshold, 0)} \xB0C` : `parte sopra ${fmt(o6.threshold, 0)} \xB0C`}</text>
+      <text x="43" y="370" class="t1 b" font-size="14" text-anchor="middle">Impianto</text>
+      <!-- consenso del riscaldamento: la sonda b deve superare la soglia perche' la pompa parta -->
+      <rect x="14" y="456" width="136" height="84" rx="14" class="card eta" />
+      <text x="82" y="476" class="t2" font-size="13" text-anchor="middle">Minima (b)</text>
+      <text x="82" y="506" class="t1 b" font-size="24" text-anchor="middle">${minTxt}</text>
+      <text x="82" y="529" class="b" font-size="13" text-anchor="middle" fill=${tag}>${o6.threshold === null ? "blocco spento" : o6.waiting ? `attende ${fmt(o6.threshold, 0)} \xB0C` : `parte sopra ${fmt(o6.threshold, 0)} \xB0C`}</text>
     `;
+  }
+  /**
+   * Richiamo di una sonda nel compensatore del CLESS: puntino a un quarto della larghezza dal lato destro, all'altezza `y`, riga spezzata
+   * (un tratto inclinato fino a `bendX`, poi dritto) ed etichetta fuori dall'accumulo, a destra, all'altezza `boxY`.
+   */
+  _clessProbe(name, value, y3, boxY, bendX) {
+    if (value === null) return A;
+    return w`
+      <polyline points="366,${y3} ${bendX},${boxY} 491,${boxY}" class="lead" fill="none" stroke="#cbd5e1" />
+      <circle cx="366" cy=${y3} r="6" class="probe" />
+      <rect x="491" y=${boxY - 14} width="136" height="28" rx="14" class="card eta" />
+      <text x="507" y=${boxY + 5} class="t2 b" font-size="13">${name}</text>
+      <text x="613" y=${boxY + 6} class="t1 b" font-size="17" text-anchor="end">${fmt(value, 1)} °C</text>`;
+  }
+  /**
+   * Richiamo di un pozzetto del compensatore sul lato sinistro (riscaldamento): riquadro nella colonna di sinistra
+   * all'altezza `boxY`, riga dritta fino a `bendX` e poi inclinata fino al puntino. Senza sonda resta con il trattino.
+   */
+  _clessProbeLeft(name, value, y3, boxY, bendX) {
+    return w`
+      <polyline points="150,${boxY} ${bendX},${boxY} 275,${y3}" class="lead" fill="none" stroke="#cbd5e1" />
+      <circle cx="275" cy=${y3} r="6" class="probe" />
+      <rect x="14" y=${boxY - 14} width="136" height="28" rx="14" class="card eta" />
+      <text x="30" y=${boxY + 5} class="t2 b" font-size="13">${name}</text>
+      <text x="136" y=${boxY + 6} class="t1 b" font-size="17" text-anchor="end">${value === null ? "\u2013" : `${fmt(value, 1)} \xB0C`}</text>`;
   }
   /** Modo CLESS acceso: accumulo al posto del boiler solare e del puffer, senza pompa di integrazione ne' pulsante di accensione rapida. */
   _cless() {
@@ -6960,8 +7009,8 @@ var ImpiantoOverviewCard = class extends i4 {
   /** La sagoma del pannello con i suoi testi, con le coordinate del disegno largo (al centro x = 630). */
   /** `near`: il pannello accanto al puffer (CLESS), con le scritte sotto il ritorno del collettore. */
   _panelShape(panel, fill, near = false) {
+    const title = w`<text x="630" y="440" class="t1 b s16" text-anchor="middle">Pannello solare</text>`;
     const body = w`
-      <text x="630" y="440" class="t1 b s16" text-anchor="middle">Pannello solare</text>
       <polygon points="616,462 692,462 676,568 592,568" fill=${fill} class="outline panelbody" />
       <g class="panelgrid">
         <line x1="641" y1="462" x2="634" y2="568" /><line x1="667" y1="462" x2="655" y2="568" />
@@ -6969,14 +7018,21 @@ var ImpiantoOverviewCard = class extends i4 {
       </g>
       <polygon points="616,462 640,462 612,568 592,568" fill="#fff" opacity="0.16" />
       <line x1="618" y1="568" x2="612" y2="586" class="panelleg" /><line x1="666" y1="568" x2="672" y2="586" class="panelleg" />`;
-    const x2 = near ? 578 : 630;
-    const y3 = (normal, closer) => near ? closer : normal;
+    if (near) {
+      return w`
+        <text x="560" y="474" class="t1 b s15" text-anchor="middle">Pannello solare</text>
+        <text x="560" y="502" class="t1 b" font-size="24" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 1)} \xB0C`}</text>
+        <text x="560" y="519" class="t2 s13" text-anchor="middle">${panel.caption}</text>
+        <g transform="translate(560 582) scale(0.78) translate(-642 -524)">${body}</g>
+        ${panel.maxPredicted !== null ? w`<text x="560" y="676" class="b s13" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
+        ${panel.maxToday !== null ? w`<text x="560" y="694" class="t2 s13" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
+    }
     return w`
-      ${near ? w`<g transform="translate(-70 40)">${body}</g>` : body}
-      <text x=${x2} y=${y3(618, 668)} class="t1 b val" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 0)} \xB0C`}</text>
-      <text x=${x2} y=${y3(640, 690)} class="t2 s15" text-anchor="middle">${panel.caption}</text>
-      ${panel.maxPredicted !== null ? w`<text x=${x2} y=${y3(668, 716)} class="b s15" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
-      ${panel.maxToday !== null ? w`<text x=${x2} y=${y3(690, 738)} class="t2 s15" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
+      ${title}${body}
+      <text x="630" y="618" class="t1 b val" text-anchor="middle">${panel.value === null ? "\u2013" : `${fmt(panel.value, 0)} \xB0C`}</text>
+      <text x="630" y="640" class="t2 s15" text-anchor="middle">${panel.caption}</text>
+      ${panel.maxPredicted !== null ? w`<text x="630" y="668" class="b s15" text-anchor="middle" fill="#f59e0b">max prevista ${fmt(panel.maxPredicted, 0)} °C</text>` : A}
+      ${panel.maxToday !== null ? w`<text x="630" y="690" class="t2 s15" text-anchor="middle">raggiunta oggi ${fmt(panel.maxToday, 0)} °C</text>` : A}`;
   }
   // ---- caldaia -----------------------------------------------------------
   _flame(cx, cy, k2, opacity = 1) {
@@ -9747,7 +9803,7 @@ __decorateClass([
 customElements.define(CARD_TAG3, CaldaiaScheduleCard);
 
 // src/impianto-riscaldamento-dashboard.ts
-var VERSION = "0.5.13";
+var VERSION = "0.5.14";
 window.customCards = window.customCards || [];
 window.customCards.push(
   {

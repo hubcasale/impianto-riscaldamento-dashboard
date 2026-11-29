@@ -1,0 +1,849 @@
+# CENTRALINA DEL LOCALE CALDAIA (scheda rev D, ESP32-S3): regolatore solare via VBus, sonde, consenso pompa, caldaia via Bluetooth, display.
+# Nata come prova del VBus (file prova-vbus.yaml fino al 29/11/2026).
+# Serve a capire se la schedina con l'optoaccoppiatore funziona sul VBus vero. Non e' la configurazione definitiva
+# della centralina: VBus + le sei sonde NTC, niente rele'. La rete passa dal cavo (modulo W5500), senza Wi-Fi.
+#
+# Collegamenti: schedina A -> 3V3, C -> GND (J22 oppure primi pin della J23), B (DATA) -> pin «41» della J23.
+# Morsettiera della schedina -> i due morsetti «VBus» del regolatore.
+# Alimentazione: finche' il 5 V della scheda non arriva all'ESP32 servono tutte e due: USB-C per l'ESP32
+# e 5 V sulla morsettiera per il modulo W5500 (il suo 3,3 V viene dal regolatore della scheda).
+#
+# Cosa guardare nel log:
+#   righe [uart_debug] con byte che cominciano per AA  -> i dati arrivano dal regolatore
+#   righe [vbus] "P1 C0100 2211->0010"                 -> pacchetto riconosciuto (2211 = CS Plus)
+#   nessuna riga uart_debug                              -> scambia i due fili del VBus sulla morsettiera
+#   byte che non cominciano mai per AA                   -> segnale rovesciato: vedi «inverted» piu' sotto
+
+substitutions:
+  # tensione reale del 3,3 V dell'ESP32 (3,28 V letti dai canali aperti dell'ADS1115 il 27/11/2026 con l'alimentazione a 5,2 V; con 4,7 V erano 3,15)
+  vcc: 3.28V
+
+esphome:
+  name: centralina-caldaia
+  friendly_name: Centralina caldaia
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  # la scheda predefinita ha 8 MB di memoria: se il tuo modulo e' un N16 va bene lo stesso;
+  # se e' un N4 (4 MB) togli il cancelletto dalla riga sotto
+  # flash_size: 4MB
+  framework:
+    type: esp-idf
+
+logger:
+  level: DEBUG
+  # i byte grezzi del VBus sono tanti: gli altri componenti restano a livello normale
+  logs:
+    ethernet: INFO
+    api: INFO
+    sensor: DEBUG
+    vbus: INFO
+    component: INFO
+    scheduler: INFO
+    esp-idf: INFO
+    mdns: INFO
+    ota: INFO
+    esp32_ble_tracker: INFO
+    esp32_ble: INFO
+    nobis_ble: DEBUG
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+  # Azioni per l'integrazione della caldaia in Home Assistant (modalita' "tramite la centralina"):
+  #   esphome.centralina_caldaia_nobis_registri -> ultimi registri letti dalla caldaia (nessun traffico Bluetooth in piu')
+  #   esphome.centralina_caldaia_nobis_comando  -> inoltra un comando alla caldaia e ne restituisce la risposta
+  # Funzionano solo con l'interruttore «Caldaia: Bluetooth diretto» acceso.
+  actions:
+    - action: nobis_registri
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              root["valido"] = id(caldaia).dati_validi();
+              root["collegata"] = id(caldaia).collegata();
+              root["eta_s"] = id(caldaia).eta_lettura_s();
+              root["letture"] = id(caldaia).letture();
+              JsonObject r = root["registri"].to<JsonObject>();
+              for (auto &kv : id(caldaia).registri()) r[to_string(kv.first)] = kv.second;
+    - action: nobis_comando
+      supports_response: only
+      variables:
+        comando: string
+      then:
+        - wait_until:
+            condition:
+              lambda: return !id(caldaia).occupata();
+            timeout: 15s
+        - lambda: id(caldaia).avvia_comando(comando);
+        - wait_until:
+            condition:
+              lambda: return id(caldaia).comando_finito();
+            timeout: 20s
+        - api.respond:
+            data: !lambda |-
+              bool finito = id(caldaia).comando_finito();
+              root["ok"] = finito && id(caldaia).comando_ok();
+              if (!finito) root["errore"] = "nessuna risposta dalla caldaia";
+              else if (!id(caldaia).comando_ok()) root["errore"] = id(caldaia).comando_risposta();
+              else root["risposta"] = id(caldaia).comando_risposta();
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# ---------- CALDAIA NOBIS VIA BLUETOOTH DIRETTO (sola lettura) ----------
+# La centralina parla da sola con il modulo Bluetooth della caldaia (T009_...), senza Home Assistant e senza proxy.
+# Il modulo accetta UN SOLO collegamento per volta: quando l'interruttore «Caldaia: Bluetooth diretto» e' acceso,
+# l'integrazione di Home Assistant (che passa dal proxy) e l'app Nobis non riescono a collegarsi, e viceversa.
+# All'accensione l'interruttore riparte com'era; la prima volta e' spento.
+# Indirizzo, identita' e codice di sicurezza stanno in secrets.yaml (nobis_ble_mac, nobis_identity, nobis_security).
+external_components:
+  - source:
+      type: local
+      path: components
+
+esp32_ble_tracker:
+  scan_parameters:
+    interval: 320ms
+    window: 60ms
+    active: false
+
+ble_client:
+  - mac_address: !secret nobis_ble_mac
+    id: caldaia_ble
+    auto_connect: false
+
+nobis_ble:
+  id: caldaia
+  ble_client_id: caldaia_ble
+  identity: !secret nobis_identity
+  security_code: !secret nobis_security
+  update_interval: 30s
+
+# Rete via cavo: modulo W5500 Lite sulla scheda rev D (innestato da DIETRO, vedi l'errore dell'impronta specchiata).
+# ESPHome non accetta Wi-Fi ed Ethernet nello stesso firmware (la vecchia prova Wi-Fi e' prova-vbus-wifi.yaml, con un altro nome
+# di dispositivo). Se la rete via cavo non parte il log si legge solo dalla USB-C.
+ethernet:
+  type: W5500
+  clk_pin: GPIO12
+  mosi_pin: GPIO11
+  miso_pin: GPIO13
+  cs_pin: GPIO10
+  interrupt_pin: GPIO14
+  reset_pin: GPIO17
+
+globals:
+  - id: vbus_ultimo_ms
+    type: uint32_t
+    initial_value: "0"
+  # quando il cronotermostato ha cominciato a chiamare (per la differenza dei termosifoni)
+  - id: termo_on_ms
+    type: uint32_t
+    initial_value: "0"
+  # riconoscimento dei prelievi di acqua calda (vedi l'intervallo "PRELIEVI DI ACQUA CALDA")
+  - id: acs_attivo
+    type: bool
+    initial_value: "false"
+  - id: acs_t_inizio
+    type: float
+    initial_value: "NAN"
+  - id: acs_t_min
+    type: float
+    initial_value: "NAN"
+  - id: acs_ultimo_calo_ms
+    type: uint32_t
+    initial_value: "0"
+
+uart:
+  - id: uart_vbus
+    rx_pin:
+      number: GPIO41
+      # a riposo il VBus tiene acceso il LED dell'optoaccoppiatore e DATA sta a 3,3 V, come vuole la seriale
+      inverted: false
+    baud_rate: 9600
+  # seriale verso il display sul coperchio (connettore J21: 5V, GND, TX = GPIO15, RX = GPIO16)
+  - id: uart_display
+    tx_pin: GPIO15
+    rx_pin: GPIO16
+    baud_rate: 9600
+    # Comandi che arrivano dal display (pin 16):  $K,modo,0|1   $K,blocco,<gradi>   $K,libera,<gradi>   $K,rele1,0|1
+    debug:
+      direction: RX
+      dummy_receiver: true
+      after:
+        delimiter: "\n"
+      sequence:
+        - lambda: |-
+            std::string r(bytes.begin(), bytes.end());
+            size_t p = r.rfind("$K,");
+            if (p == std::string::npos) return;
+            size_t v = r.find(',', p + 3);
+            if (v == std::string::npos) return;
+            std::string chiave = r.substr(p + 3, v - p - 3);
+            float val = strtof(r.c_str() + v + 1, nullptr);
+            ESP_LOGI("display", "comando dal display: %s = %.1f", chiave.c_str(), val);
+            if (chiave == "modo") {
+              auto c = id(consenso_modo).make_call(); c.set_option(val > 0.5f ? "Manuale" : "Automatico"); c.perform();
+            } else if (chiave == "blocco" && val >= 20.0f && val <= 70.0f) {
+              auto c = id(soglia_blocco).make_call(); c.set_value(val); c.perform();
+            } else if (chiave == "libera" && val >= 20.0f && val <= 75.0f) {
+              auto c = id(soglia_libera).make_call(); c.set_value(val); c.perform();
+            } else if (chiave == "rele1" && id(consenso_modo).current_option() == std::string("Manuale")) {
+              if (val > 0.5f) id(rele_pompa).turn_on(); else id(rele_pompa).turn_off();
+            }
+
+# Ogni 2 secondi una riga di testo al display, cosi' lo schema funziona anche senza rete:
+#   $C,S1,S2,S3,S4,pompa,calore,A0,A1,A2,A3,ACSmisc,ACSfredda,termostato,rele1,rele2,modo,blocco,libera,vbus
+#   (dal 29/11/2026 in coda: 8 campi della caldaia e il prelievo di acqua calda in corso 0/1, 28 campi in tutto)
+#   S1 collettore, S2 puffer basso, S3 puffer alto, S4 ritorno: dal regolatore solare (VBus); calore in Wh;
+#   termostato/rele1/rele2/vbus: 0 o 1; modo: 0 automatico, 1 manuale. "nan" dove la misura manca.
+#   In coda 8 campi della caldaia: caldaia_ble (0/1), stato, acqua, boiler, fumi, potenza, pressione, allarme.
+interval:
+  # PRELIEVI DI ACQUA CALDA (29/11/2026). La sonda viola sta sul tubo dell'acqua fredda accanto alla valvola miscelatrice:
+  # a riposo e' scaldata dalla valvola (25-30 C), quando si apre l'acqua calda entra acqua fresca e scende in fretta
+  # (prova: 3 min di prelievo 30,5 -> 15,3 C; 20 s di prelievo 27,9 -> 19,3 C, visibile dopo 20-30 s).
+  # Confronto la media degli ultimi 15 s con quella di 60 s prima: un calo di 2,5 C segna l'inizio del prelievo.
+  # La FINE non si vede (dopo la chiusura il tubo resta freddo a lungo): il prelievo si considera finito quando la
+  # sonda smette di scendere per 90 s. La durata quindi non e' misurata; il calo dice se e' stato breve o lungo.
+  - interval: 5s
+    then:
+      - lambda: |-
+          static float buf[15];
+          static int n = 0, i = 0;
+          float f = id(t_acs_fredda).state;
+          if (std::isnan(f)) return;
+          buf[i] = f; i = (i + 1) % 15; if (n < 15) n++;
+          if (n < 15) return;
+          // i = campione piu' vecchio (75 s fa); media dei 3 piu' vecchi e dei 3 piu' recenti
+          float vecchio = (buf[i] + buf[(i + 1) % 15] + buf[(i + 2) % 15]) / 3.0f;
+          float ora = (buf[(i + 12) % 15] + buf[(i + 13) % 15] + buf[(i + 14) % 15]) / 3.0f;
+          float calo = vecchio - ora;
+          uint32_t adesso = millis();
+          if (!id(acs_attivo)) {
+            if (calo >= 2.5f) {
+              id(acs_attivo) = true;
+              id(acs_t_inizio) = vecchio;
+              id(acs_t_min) = ora;
+              id(acs_ultimo_calo_ms) = adesso;
+              id(acs_prelievo).publish_state(true);
+              ESP_LOGI("acqua_calda", "prelievo iniziato: fredda %.1f -> %.1f", vecchio, ora);
+            }
+          } else {
+            if (ora < id(acs_t_min)) id(acs_t_min) = ora;
+            if (calo >= 0.5f) id(acs_ultimo_calo_ms) = adesso;
+            if (adesso - id(acs_ultimo_calo_ms) > 90000UL) {
+              id(acs_attivo) = false;
+              id(acs_prelievo).publish_state(false);
+              id(acs_min_prelievo).publish_state(id(acs_t_min));
+              id(acs_calo_prelievo).publish_state(id(acs_t_inizio) - id(acs_t_min));
+              ESP_LOGI("acqua_calda", "prelievo finito: minima %.1f, calo %.1f", id(acs_t_min), id(acs_t_inizio) - id(acs_t_min));
+            }
+          }
+  # Guardiano della rete: il modulo W5500 puo' bloccarsi per un disturbo (visto il 27/11/2026 quando commuta la bobina
+  # del Finder: l'ESP32 continua a lavorare, la rete no). Se la rete ha funzionato in questo avvio e poi manca per
+  # 3 minuti di fila, la scheda si riavvia per rimettere in moto il modulo. Se la rete non c'e' mai stata (cavo
+  # staccato, rete di casa spenta) non si riavvia: la centralina continua a lavorare da sola.
+  - interval: 10s
+    then:
+      - lambda: |-
+          static bool rete_vista = false;
+          static uint32_t senza_rete_da = 0;
+          if (network::is_connected()) { rete_vista = true; senza_rete_da = 0; return; }
+          if (!rete_vista) return;
+          if (senza_rete_da == 0) { senza_rete_da = millis(); return; }
+          if (millis() - senza_rete_da > 180000UL) {
+            ESP_LOGW("rete", "Rete assente da 3 minuti dopo aver funzionato: riavvio per riattivare il modulo W5500");
+            App.safe_reboot();
+          }
+  # CONSENSO ALLA POMPA DEL RISCALDAMENTO (rele' 1, contatto COM-NC in serie al filo del termostato).
+  # Automatico: sotto «blocco» sul puffer b il rele' si eccita e la pompa resta ferma; sopra «libera» si rilascia e la
+  # pompa torna a seguire il termostato; in mezzo resta com'e'. Sonda assente o guasta = rele' a riposo (pompa libera).
+  # Manuale: decide l'interruttore «Relè 1 pompa» dalla pagina web o da Home Assistant.
+  - interval: 5s
+    then:
+      - lambda: |-
+          if (id(consenso_modo).current_option() != "Automatico") {
+            id(consenso_stato).publish_state(id(rele_pompa).state ? "manuale: pompa bloccata" : "manuale: pompa libera");
+            return;
+          }
+          float t = id(t_puffer_b).state;
+          float blocco = id(soglia_blocco).state;
+          float libera = std::max(id(soglia_libera).state, blocco + 0.5f);
+          if (std::isnan(t)) {
+            if (id(rele_pompa).state) id(rele_pompa).turn_off();
+            id(consenso_stato).publish_state("sonda puffer b assente: pompa libera");
+            return;
+          }
+          if (t < blocco && !id(rele_pompa).state) id(rele_pompa).turn_on();
+          else if (t > libera && id(rele_pompa).state) id(rele_pompa).turn_off();
+          char b[64];
+          snprintf(b, sizeof(b), "%s (puffer b %.1f °C)", id(rele_pompa).state ? "pompa bloccata" : "pompa libera", t);
+          id(consenso_stato).publish_state(b);
+  # se il collegamento con la caldaia cade e l'interruttore e' acceso, si riprova ogni 30 secondi
+  - interval: 30s
+    then:
+      - if:
+          condition:
+            lambda: return id(caldaia_ble_attivo).state && !id(caldaia_ble).connected();
+          then:
+            - ble_client.connect: caldaia_ble
+  - interval: 2s
+    then:
+      - lambda: |-
+          char riga[320];
+          snprintf(riga, sizeof(riga), "$C,%.1f,%.1f,%.1f,%.1f,%.0f,%.0f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%.1f,%.1f,%d,%d,%.0f,%.1f,%.1f,%.0f,%.0f,%.1f,%.0f,%d\n",
+                   id(vb_s1).state, id(vb_s2).state, id(vb_s3).state, id(vb_s4).state, id(vb_pompa1).state, id(vb_calore).state,
+                   id(t_solare_ingresso).state, id(t_puffer_b).state, id(t_solare_uscita).state, id(t_puffer_c).state,
+                   id(t_acs_miscelata).state, id(t_acs_fredda).state,
+                   id(termostato_chiama).state ? 1 : 0, id(rele_pompa).state ? 1 : 0, id(rele_caldaia).state ? 1 : 0,
+                   id(consenso_modo).current_option() == std::string("Automatico") ? 0 : 1,
+                   id(soglia_blocco).state, id(soglia_libera).state,
+                   (millis() - id(vbus_ultimo_ms) < 15000UL && id(vbus_ultimo_ms) != 0) ? 1 : 0,
+                   (id(caldaia_ble_attivo).state && id(caldaia).dati_validi()) ? 1 : 0,
+                   id(caldaia).reg(8), id(caldaia).reg(39) / 2.0f, id(caldaia).reg(26) / 2.0f, id(caldaia).reg(2),
+                   (id(caldaia).reg(11) + 3.0f) * 10.0f, id(caldaia).reg(31) / 10.0f, id(caldaia).reg(34),
+                   id(acs_prelievo).state ? 1 : 0);
+          id(uart_display).write_str(riga);
+
+# ---------- SONDE NTC 10k B3950 della scheda rev D ----------
+# Ogni canale: 3,3 V -> 10 kOhm 0,1 % -> nodo (con 100 nF a GND) -> morsettiera (nodo, GND). La sonda sta tra i due morsetti.
+# J11-J14 sugli ingressi A0-A3 dell'ADS1115 (indirizzo 0x48), J15 e J16 sui GPIO4 e 5 dell'ESP32.
+# Dal 28/11/2026, colori dei fili e posizioni (D-sub 15: segnali sui pin 1-6, massa sui pin 9-14):
+#   giallo  -> pin 1, J11 (A0): tubo del solare, ingresso alla serpentina
+#   celeste -> pin 2, J12 (A1): puffer, pozzetto b  (E' LA SONDA DEL CONSENSO POMPA: deve stare nell'accumulo, non su un tubo)
+#   rosso   -> pin 3, J13 (A2): mandata termosifoni   (id t_solare_uscita, per storia)
+#   bianco  -> pin 4, J14 (A3): ritorno termosifoni   (id t_puffer_c, per storia)
+#   marrone -> pin 5, J15 (GPIO4) e viola -> pin 6, J16 (GPIO5): valvola termostatica dell'acqua calda
+# Dal 27/11/2026: puffer alto e basso li legge il regolatore solare (S3 e S2 via VBus); J15 e J16 vanno sulla valvola
+# termostatica dell'acqua calda in testa al puffer: J15 = uscita miscelata verso casa, J16 = ingresso dell'acqua fredda.
+# Senza sonda il canale legge circa 3,3 V e la temperatura resta "sconosciuta": e' normale.
+# Per la prova si pubblicano anche le tensioni, cosi' si vede subito se un canale e' vivo.
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: true
+
+ads1115:
+  - address: 0x48
+    id: ads_sonde
+
+vbus:
+  uart_id: uart_vbus
+
+sensor:
+  # tensioni dei sei canali
+  - platform: ads1115
+    ads1115_id: ads_sonde
+    multiplexer: A0_GND
+    gain: 4.096
+    sample_rate: 64
+    id: v_solare_ingresso
+    name: "Solare ingresso tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  - platform: ads1115
+    ads1115_id: ads_sonde
+    multiplexer: A1_GND
+    gain: 4.096
+    sample_rate: 64
+    id: v_puffer_b
+    name: "Puffer b tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  - platform: ads1115
+    ads1115_id: ads_sonde
+    multiplexer: A2_GND
+    gain: 4.096
+    sample_rate: 64
+    id: v_solare_uscita
+    name: "Termosifoni mandata tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  - platform: ads1115
+    ads1115_id: ads_sonde
+    multiplexer: A3_GND
+    gain: 4.096
+    sample_rate: 64
+    id: v_puffer_c
+    name: "Termosifoni ritorno tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  - platform: adc
+    pin: GPIO4
+    attenuation: 12db
+    samples: 16
+    id: v_acs_miscelata
+    name: "ACS miscelata tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  - platform: adc
+    pin: GPIO5
+    attenuation: 12db
+    samples: 16
+    id: v_acs_fredda
+    name: "ACS fredda tensione"
+    entity_category: diagnostic
+    accuracy_decimals: 3
+    update_interval: 5s
+  # resistenze (nascoste)
+  - platform: resistance
+    sensor: v_solare_ingresso
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_solare_ingresso
+    internal: true
+  - platform: resistance
+    sensor: v_puffer_b
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_puffer_b
+    internal: true
+  - platform: resistance
+    sensor: v_solare_uscita
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_solare_uscita
+    internal: true
+  - platform: resistance
+    sensor: v_puffer_c
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_puffer_c
+    internal: true
+  - platform: resistance
+    sensor: v_acs_miscelata
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_acs_miscelata
+    internal: true
+  - platform: resistance
+    sensor: v_acs_fredda
+    configuration: DOWNSTREAM
+    resistor: 10kOhm
+    reference_voltage: ${vcc}
+    id: r_acs_fredda
+    internal: true
+  # temperature
+  - platform: ntc
+    sensor: r_solare_ingresso
+    name: "Solare ingresso"
+    id: t_solare_ingresso
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+  - platform: ntc
+    sensor: r_puffer_b
+    name: "Puffer b"
+    id: t_puffer_b
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+  - platform: ntc
+    sensor: r_solare_uscita
+    name: "Termosifoni mandata"
+    id: t_solare_uscita
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+  - platform: ntc
+    sensor: r_puffer_c
+    name: "Termosifoni ritorno"
+    id: t_puffer_c
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+  - platform: ntc
+    sensor: r_acs_miscelata
+    name: "ACS miscelata"
+    id: t_acs_miscelata
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+  - platform: ntc
+    sensor: r_acs_fredda
+    name: "ACS fredda"
+    id: t_acs_fredda
+    unit_of_measurement: "°C"
+    # morsetti vuoti o sonda interrotta: nessun valore invece di una temperatura assurda
+    filters:
+      - lambda: |-
+          if (x < -25.0 || x > 130.0) return NAN;
+          return x;
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    calibration:
+      b_constant: 3950
+      reference_temperature: 25°C
+      reference_resistance: 10kOhm
+
+  # differenza tra mandata e ritorno dei termosifoni: dice quanto calore sta assorbendo la casa (ha senso a pompa in moto)
+  - platform: template
+    name: "Termosifoni differenza"
+    id: t_term_delta
+    unit_of_measurement: "K"
+    icon: "mdi:thermometer-lines"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 15s
+    # vale solo quando l'acqua circola: il cronotermostato chiama, il rele' non blocca la pompa e sono passati 3 minuti
+    # (l'acqua calda deve arrivare alla sonda della mandata). A pompa ferma le due sonde leggono il calore dei tubi
+    # vicini (il ritorno sta accanto al compensatore) e la differenza non vuol dire niente (29/11/2026).
+    lambda: |-
+      if (!id(termostato_chiama).state || id(rele_pompa).state) return NAN;
+      if (millis() - id(termo_on_ms) < 180000UL) return NAN;
+      float m = id(t_solare_uscita).state, r = id(t_puffer_c).state;
+      if (std::isnan(m) || std::isnan(r)) return NAN;
+      return m - r;
+  # ---- prelievi di acqua calda (riempiti dall'intervallo "PRELIEVI DI ACQUA CALDA")
+  - platform: template
+    name: "Acqua calda: fredda minima ultimo prelievo"
+    id: acs_min_prelievo
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    icon: "mdi:water-thermometer-outline"
+  - platform: template
+    name: "Acqua calda: calo ultimo prelievo"
+    id: acs_calo_prelievo
+    unit_of_measurement: "K"
+    state_class: measurement
+    accuracy_decimals: 1
+    icon: "mdi:arrow-down-bold"
+  # ---- forza del segnale Bluetooth del modulo della caldaia (dBm: -60 ottimo, -75 buono, -85 al limite, -90 inutilizzabile)
+  # dai messaggi che il modulo trasmette quando non e' collegato (funziona anche con il Bluetooth diretto spento)
+  - platform: ble_rssi
+    mac_address: !secret nobis_ble_mac
+    name: "Caldaia: segnale Bluetooth (annunci)"
+    icon: "mdi:bluetooth-audio"
+    entity_category: diagnostic
+    # media ogni 5 minuti: il modulo annuncia ogni pochi secondi e riempiva il database (29/11/2026)
+    filters:
+      - throttle_average: 5min
+  # sul collegamento, quando la centralina e' collegata alla caldaia
+  - platform: ble_client
+    ble_client_id: caldaia_ble
+    type: rssi
+    name: "Caldaia: segnale Bluetooth"
+    icon: "mdi:bluetooth-connect"
+    entity_category: diagnostic
+    update_interval: 60s
+  # ---- caldaia, dai registri letti via Bluetooth (formule della mappa Nobis) ----
+  - platform: template
+    name: "Caldaia acqua"
+    id: cald_acqua
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 15s
+    lambda: return id(caldaia).reg(39) / 2.0f;
+  - platform: template
+    name: "Caldaia boiler"
+    id: cald_boiler
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 15s
+    lambda: return id(caldaia).reg(26) / 2.0f;
+  # registri 28/29 (puffer della caldaia) tolti il 29/11/2026: questa caldaia li lascia a 0, il puffer lo legge il CS Plus
+  - platform: template
+    name: "Caldaia fumi"
+    id: cald_fumi
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: return id(caldaia).reg(2);
+  - platform: template
+    name: "Caldaia potenza"
+    id: cald_potenza
+    unit_of_measurement: "%"
+    icon: "mdi:fire"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: return (id(caldaia).reg(11) + 3.0f) * 10.0f;
+  - platform: template
+    name: "Caldaia pressione"
+    id: cald_pressione
+    unit_of_measurement: "bar"
+    device_class: pressure
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 15s
+    lambda: return id(caldaia).reg(31) / 10.0f;
+  - platform: template
+    name: "Caldaia stato (numero)"
+    id: cald_stato_n
+    icon: "mdi:numeric"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: return id(caldaia).reg(8);
+  - platform: template
+    name: "Caldaia allarme (numero)"
+    id: cald_allarme_n
+    icon: "mdi:alert"
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 15s
+    lambda: return id(caldaia).reg(34);
+  - platform: template
+    name: "Caldaia: letture riuscite"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: return id(caldaia).letture();
+  - platform: template
+    name: "Caldaia: errori di lettura"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: return id(caldaia).errori();
+
+  - platform: vbus
+    model: deltasol_cs_plus
+    temperature_1:
+      name: "Solare collettore"
+      id: vb_s1
+      on_value:
+        - lambda: id(vbus_ultimo_ms) = millis();
+    temperature_2:
+      name: "Puffer basso"
+      id: vb_s2
+    temperature_3:
+      name: "Puffer alto"
+      id: vb_s3
+    temperature_4:
+      name: "Solare ritorno collettore"
+      id: vb_s4
+    pump_speed_1:
+      name: "Solare pompa"
+      id: vb_pompa1
+    pump_speed_2:
+      name: "Solare uscita 2"
+    operating_hours_1:
+      name: "Solare ore pompa"
+    heat_quantity:
+      name: "Solare calore"
+      id: vb_calore
+    time:
+      name: "Solare ora del regolatore"
+    version:
+      name: "Solare versione regolatore"
+
+binary_sensor:
+  # acceso mentre la sonda dell'acqua fredda scende in fretta (prelievo di acqua calda in corso), vedi l'intervallo
+  - platform: template
+    id: acs_prelievo
+    name: "Acqua calda: prelievo"
+    icon: "mdi:faucet"
+  # contatto del Finder (11+21 a GND, 14+24 al pin 38): chiuso = il cronotermostato chiama.
+  # Resistenza interna verso il 3,3 V; il segnale deve restare stabile mezzo secondo prima di essere creduto.
+  - platform: gpio
+    pin:
+      number: GPIO38
+      mode:
+        input: true
+        pullup: true
+      inverted: true
+    id: termostato_chiama
+    name: "Cronotermostato chiama"
+    icon: "mdi:thermostat"
+    filters:
+      - delayed_on: 500ms
+      - delayed_off: 500ms
+    on_press:
+      - lambda: id(termo_on_ms) = millis();
+  - platform: vbus
+    model: deltasol_cs_plus
+    sensor1_error:
+      name: "Solare errore sonda collettore"
+    sensor2_error:
+      name: "Solare errore sonda puffer basso"
+
+  # livello del filo DATA letto ogni tanto: a riposo deve stare quasi sempre acceso (3,3 V).
+  # Non si puo' leggere lo stesso pin due volte, quindi questo controllo e' commentato:
+  # serve solo se la seriale non riceve nulla (in quel caso commenta uart/vbus/sensori vbus e attiva questo).
+  # - platform: gpio
+  #   pin: GPIO41
+  #   name: "VBus livello DATA"
+
+# ---------- Regolazioni del consenso pompa (si cambiano dalla pagina web o da Home Assistant, restano in memoria) ----------
+number:
+  - platform: template
+    id: soglia_blocco
+    name: "Pompa: blocco sotto"
+    icon: "mdi:thermometer-low"
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 70
+    step: 0.5
+    initial_value: 40
+    restore_value: true
+    optimistic: true
+    mode: box
+  - platform: template
+    id: soglia_libera
+    name: "Pompa: libera sopra"
+    icon: "mdi:thermometer-high"
+    unit_of_measurement: "°C"
+    min_value: 20
+    max_value: 75
+    step: 0.5
+    initial_value: 42
+    restore_value: true
+    optimistic: true
+    mode: box
+
+select:
+  - platform: template
+    id: consenso_modo
+    name: "Consenso pompa: modo"
+    icon: "mdi:pump"
+    options:
+      - "Automatico"
+      - "Manuale"
+    initial_option: "Automatico"
+    restore_value: true
+    optimistic: true
+
+# ---------- PROVA dei relè e dell'ingresso del termostato ----------
+# Pagina con i pulsanti: http://<indirizzo della centralina>/  (oppure da Home Assistant, dispositivo «Centralina caldaia»).
+# I moduli relè hanno il jumper su H: il relè si eccita quando il pin va alto. All'avvio sono sempre a riposo.
+# Con i contatti COM-NC: relè a riposo = contatto chiuso (pompa libera di seguire il termostato, caldaia con richiesta);
+# relè eccitato = contatto aperto (pompa bloccata, caldaia senza richiesta).
+web_server:
+  port: 80
+  version: 3
+
+switch:
+  - platform: template
+    id: caldaia_ble_attivo
+    name: "Caldaia: Bluetooth diretto"
+    icon: "mdi:bluetooth-connect"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - ble_client.connect: caldaia_ble
+    turn_off_action:
+      - ble_client.disconnect: caldaia_ble
+  - platform: gpio
+    pin: GPIO40
+    id: rele_pompa
+    name: "Relè 1 pompa (acceso = pompa bloccata)"
+    icon: "mdi:pump-off"
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    pin: GPIO39
+    id: rele_caldaia
+    name: "Prova relè 2 caldaia (acceso = nessuna richiesta)"
+    icon: "mdi:fire-off"
+    restore_mode: ALWAYS_OFF
+
+button:
+  - platform: template
+    name: "Caldaia: scrivi i registri nel log"
+    icon: "mdi:format-list-numbered"
+    entity_category: diagnostic
+    on_press:
+      - lambda: id(caldaia).scrivi_registri_nel_log();
+  - platform: restart
+    name: "Riavvia"
+
+text_sensor:
+  - platform: template
+    name: "Caldaia stato"
+    id: cald_stato
+    icon: "mdi:fire"
+    update_interval: 15s
+    lambda: |-
+      if (!id(caldaia_ble_attivo).state) return {"Bluetooth diretto spento"};
+      if (!id(caldaia).collegata()) return {"non collegata"};
+      float s = id(caldaia).reg(8);
+      if (std::isnan(s)) return {"in attesa dei dati"};
+      static const char *const NOMI[] = {"SPENTO", "ATTESA", "AVVIO", "AVVIO", "AVVIO", "LAVORO", "PULIZIA", "ARRESTO",
+                                         "ECO STOP", "STAND-BY", "ALLARME", "MEM. ALLARME"};
+      int n = (int) s;
+      if (n >= 0 && n <= 11) return {NOMI[n]};
+      return {"stato " + to_string(n)};
+  - platform: template
+    name: "Caldaia: ultimo errore Bluetooth"
+    entity_category: diagnostic
+    update_interval: 30s
+    lambda: |-
+      if (id(caldaia).ultimo_errore().empty()) return {"nessuno"};
+      return {id(caldaia).ultimo_errore()};
+  - platform: template
+    id: consenso_stato
+    name: "Consenso pompa: stato"
+    icon: "mdi:pump"
+  - platform: ethernet_info
+    ip_address:
+      name: "Indirizzo IP"

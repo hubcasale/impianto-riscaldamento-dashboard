@@ -186,6 +186,7 @@ sensor:
   - platform: ntc
     sensor: r_solare_uscita
     name: "Solare serpentina uscita"
+    internal: true   # dal 29/11/2026 la misura arriva dal regolatore solare (centralina-caldaia)
     id: t_solare_uscita
     unit_of_measurement: "°C"
     device_class: temperature
@@ -260,6 +261,7 @@ sensor:
   - platform: ntc
     sensor: r_boiler_alto
     name: "Puffer alto"
+    internal: true   # dal 29/11/2026 la misura arriva dal regolatore solare (centralina-caldaia)
     id: t_boiler_alto
     unit_of_measurement: "°C"
     device_class: temperature
@@ -279,6 +281,7 @@ sensor:
   - platform: ntc
     sensor: r_boiler_basso
     name: "Puffer basso"
+    internal: true   # dal 29/11/2026 la misura arriva dal regolatore solare (centralina-caldaia)
     id: t_boiler_basso
     unit_of_measurement: "°C"
     device_class: temperature

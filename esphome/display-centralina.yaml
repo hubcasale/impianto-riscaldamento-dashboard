@@ -1,0 +1,1344 @@
+# Display sul coperchio della centralina: ELEGOO / LCDwiki "2.8inch ESP32-32E" (E32R28T), 320 x 240, touch resistivo.
+# Pagine: Schema, Solare, Caldaia (in attesa del Bluetooth), Impianto (consenso pompa, soglie) e Preferenze (ingranaggio).
+#
+# Pin: LCD ILI9341 su SPI (CS 15, DC 2, SCK 14, MOSI 13, MISO 12, reset = EN), retroilluminazione 21.
+# Touch XPT2046 su un SPI separato (CS 33, IRQ 36, SCK 25, MOSI 32, MISO 39).
+# Collegamento alla centralina (J21 della scheda rev D): 5V e GND sul connettore UART del display; TX della centralina
+# (pin 3 di J21) su IO27 del connettore "SPI"; RX della centralina (pin 4 di J21) su TXD del connettore UART.
+# Il pin RXD del connettore UART (GPIO3) non si puo' usare: il chip CH340 della USB lo tiene alto.
+#
+# Dalla centralina, ogni 2 s (9600 baud):
+#   $C,S1,S2,S3,S4,pompa,calore,A0,A1,A2,A3,ACSmisc,ACSfredda,termostato,rele1,rele2,modo,blocco,libera,vbus,
+#      caldaia_ble,stato,acqua,boiler,fumi,potenza,pressione,allarme
+# Verso la centralina (comandi):  $K,modo,0|1   $K,blocco,<gradi>   $K,libera,<gradi>   $K,rele1,0|1 (solo in manuale)
+# Nei testi sullo schermo niente lettere accentate: i caratteri del display non le hanno.
+
+esphome:
+  name: display-centralina
+  friendly_name: Display centralina
+  on_boot:
+    priority: -100
+    then:
+      - light.turn_on:
+          id: retro
+          brightness: !lambda return id(luce).state / 100.0f;
+      - script.execute: mostra_preferenze
+      - script.execute:
+          id: evidenzia
+          n: 0
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+  baud_rate: 0
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: Display centralina Fallback
+    password: !secret hotspot_password
+captive_portal:
+
+globals:
+  - id: righe_buone
+    type: int
+    initial_value: "0"
+  - id: byte_ricevuti
+    type: int
+    initial_value: "0"
+  - id: ultima_riga_ms
+    type: uint32_t
+    initial_value: "0"
+  - id: v_blocco
+    type: float
+    initial_value: "40.0"
+  - id: v_libera
+    type: float
+    initial_value: "42.0"
+  - id: v_modo
+    type: int
+    initial_value: "0"
+  - id: v_r1
+    type: int
+    initial_value: "0"
+
+uart:
+  id: uart_centralina
+  tx_pin: GPIO1
+  rx_pin: GPIO27
+  baud_rate: 9600
+  debug:
+    direction: RX
+    dummy_receiver: true
+    after:
+      timeout: 50ms
+    sequence:
+      - lambda: |-
+          static std::string coda;
+          id(byte_ricevuti) += bytes.size();
+          coda.append(bytes.begin(), bytes.end());
+          if (coda.size() > 900) coda.erase(0, coda.size() - 900);
+          size_t fine_riga = coda.rfind('\n');
+          if (fine_riga == std::string::npos) return;
+          std::string riga = coda.substr(0, fine_riga);
+          coda.erase(0, fine_riga + 1);
+          size_t p = riga.rfind("$C,");
+          if (p == std::string::npos) return;
+          const int N = 28;       // 19 campi di base + 8 della caldaia + prelievo acqua calda (le centraline vecchie ne mandano 19)
+          float v[N]; int n = 0;
+          const char *c = riga.c_str() + p + 3;
+          while (n < N) {
+            char *fine;
+            v[n] = strtof(c, &fine);
+            if (fine == c) break;
+            n++;
+            if (*fine != ',') break;
+            c = fine + 1;
+          }
+          if (n < 19) return;
+          for (int i = n; i < N; i++) v[i] = NAN;
+          id(righe_buone) += 1;
+          id(ultima_riga_ms) = millis();
+          auto buono = [](float x) { return !std::isnan(x) && x > -40.0f && x < 300.0f; };
+          auto t = [&](float x) { char b[16]; if (!buono(x)) return std::string("--"); snprintf(b, sizeof(b), "%.1f°", x); return std::string(b); };
+          auto colore = [&](float x) {
+            if (!buono(x)) return lv_color_hex(0x3A4450);
+            if (x < 25) return lv_color_hex(0x2B6CB0);
+            if (x < 35) return lv_color_hex(0x3D7F8F);
+            if (x < 45) return lv_color_hex(0x8A6D3B);
+            if (x < 55) return lv_color_hex(0xB7791F);
+            return lv_color_hex(0xC05621);
+          };
+          char b[96];
+          bool vbus = v[18] > 0.5f;
+          // ---- schema
+          lv_label_set_text(id(l_s1), t(v[0]).c_str());
+          if (buono(v[4])) snprintf(b, sizeof(b), "pompa %.0f %%", v[4]); else snprintf(b, sizeof(b), "pompa --");
+          lv_label_set_text(id(l_pompa), b);
+          lv_label_set_text(id(l_alto), t(v[2]).c_str());  lv_obj_set_style_bg_color(id(f_alto), colore(v[2]), 0);
+          lv_label_set_text(id(l_b), t(v[7]).c_str());     lv_obj_set_style_bg_color(id(f_b), colore(v[7]), 0);
+          snprintf(b, sizeof(b), "%s > %s", t(v[8]).c_str(), t(v[9]).c_str()); lv_label_set_text(id(l_tmr), b);
+          lv_label_set_text(id(l_basso), t(v[1]).c_str()); lv_obj_set_style_bg_color(id(f_basso), colore(v[1]), 0);
+          lv_label_set_text(id(l_acsm), t(v[10]).c_str());
+          bool prelievo = !std::isnan(v[27]) && v[27] > 0.5f;
+          snprintf(b, sizeof(b), prelievo ? "prelievo in corso" : "fredda %s", t(v[11]).c_str()); lv_label_set_text(id(l_acsf), b);
+          lv_obj_set_style_text_color(id(l_acsf), prelievo ? lv_color_hex(0x63B3ED) : lv_color_hex(0x9AA4B1), 0);
+          bool bloccata = v[13] > 0.5f;
+          lv_label_set_text(id(l_consenso), bloccata ? "pompa ferma" : "pompa libera");
+          lv_obj_set_style_text_color(id(l_consenso), bloccata ? lv_color_hex(0xF6AD55) : lv_color_hex(0x68D391), 0);
+          lv_label_set_text(id(l_term), v[12] > 0.5f ? "termostato chiama" : "termostato fermo");
+          snprintf(b, sizeof(b), "soglia pompa %.1f / %.1f   %s", v[16], v[17], vbus ? "solare ok" : "solare assente");
+          lv_label_set_text(id(l_riga), b);
+          // ---- solare
+          lv_label_set_text(id(l2_s1), t(v[0]).c_str());
+          lv_label_set_text(id(l2_s4), t(v[3]).c_str());
+          lv_label_set_text(id(l2_s3), t(v[2]).c_str());
+          lv_label_set_text(id(l2_s2), t(v[1]).c_str());
+          if (buono(v[4])) snprintf(b, sizeof(b), "%.0f %%", v[4]); else snprintf(b, sizeof(b), "--");
+          lv_label_set_text(id(l2_pompa), b);
+          if (buono(v[5]) || v[5] >= 300.0f) snprintf(b, sizeof(b), "%.1f kWh", v[5] / 1000.0f); else snprintf(b, sizeof(b), "--");
+          lv_label_set_text(id(l2_calore), b);
+          lv_label_set_text(id(l2_stato), vbus ? "regolatore solare: collegato" : "regolatore solare: nessun dato");
+          // ---- impianto
+          id(v_blocco) = v[16]; id(v_libera) = v[17]; id(v_modo) = (int) (v[15] + 0.5f); id(v_r1) = bloccata ? 1 : 0;
+          snprintf(b, sizeof(b), "%.1f°", v[16]); lv_label_set_text(id(l_blocco), b);
+          snprintf(b, sizeof(b), "%.1f°", v[17]); lv_label_set_text(id(l_libera), b);
+          lv_obj_set_style_bg_color(id(b_auto), id(v_modo) == 0 ? lv_color_hex(0x2B6CB0) : lv_color_hex(0x171C22), 0);
+          lv_obj_set_style_bg_color(id(b_man),  id(v_modo) == 1 ? lv_color_hex(0x2B6CB0) : lv_color_hex(0x171C22), 0);
+          lv_label_set_text(id(l_r1), bloccata ? "Pompa: FERMA" : "Pompa: libera");
+          lv_obj_set_style_bg_color(id(b_r1), bloccata ? lv_color_hex(0x9C4221) : lv_color_hex(0x171C22), 0);
+          lv_label_set_text(id(l_r2), v[14] > 0.5f ? "Uscita caldaia: aperta" : "Uscita caldaia: a riposo");
+          lv_label_set_text(id(l_r2b), id(v_modo) == 1 ? "tocca Pompa per cambiare" : "");
+          snprintf(b, sizeof(b), "termostato %s   puffer b %s", v[12] > 0.5f ? "chiama" : "fermo", t(v[7]).c_str());
+          lv_label_set_text(id(l_imp), b);
+          // ---- caldaia (campi 19-26: ble, stato, acqua, boiler, fumi, potenza, pressione, allarme)
+          bool ble = !std::isnan(v[19]) && v[19] > 0.5f;
+          static const char *const STATI[] = {"spenta", "attesa", "avvio", "avvio", "avvio", "in lavoro", "pulizia", "arresto",
+                                              "eco stop", "stand-by", "ALLARME", "MEM. ALLARME"};
+          int st = (ble && buono(v[20])) ? (int) (v[20] + 0.5f) : -1;
+          const char *stato = !ble ? "non collegata" : (st >= 0 && st <= 11 ? STATI[st] : "--");
+          lv_color_t col_stato = !ble ? lv_color_hex(0x9AA4B1) : (st >= 10 ? lv_color_hex(0xFC8181) : (st >= 2 && st <= 5 ? lv_color_hex(0x68D391) : lv_color_hex(0xE8EAED)));
+          lv_label_set_text(id(l_cald_t), ble ? t(v[21]).c_str() : "--");
+          lv_label_set_text(id(l_cald_s), stato);
+          lv_obj_set_style_text_color(id(l_cald_s), col_stato, 0);
+          lv_label_set_text(id(c_stato), stato);
+          lv_obj_set_style_text_color(id(c_stato), col_stato, 0);
+          lv_label_set_text(id(c_acqua), ble ? t(v[21]).c_str() : "--");
+          lv_label_set_text(id(c_boiler), ble ? t(v[22]).c_str() : "--");
+          lv_label_set_text(id(c_fumi), ble ? t(v[23]).c_str() : "--");
+          if (ble && buono(v[24])) snprintf(b, sizeof(b), "%.0f %%", v[24]); else snprintf(b, sizeof(b), "--");
+          lv_label_set_text(id(c_potenza), b);
+          if (ble && buono(v[25])) snprintf(b, sizeof(b), "%.1f bar", v[25]); else snprintf(b, sizeof(b), "--");
+          lv_label_set_text(id(c_pressione), b);
+          int al = (ble && buono(v[26])) ? (int) (v[26] + 0.5f) : -1;
+          if (al > 0) snprintf(b, sizeof(b), "AL%02d", al); else snprintf(b, sizeof(b), "%s", al == 0 ? "nessuno" : "--");
+          lv_label_set_text(id(c_allarme), b);
+          lv_obj_set_style_text_color(id(c_allarme), al > 0 ? lv_color_hex(0xFC8181) : lv_color_hex(0xE8EAED), 0);
+          lv_label_set_text(id(c_nota), ble ? "collegamento Bluetooth: attivo (sola lettura)" : "collegamento Bluetooth: spento o assente");
+          // ---- preferenze
+          snprintf(b, sizeof(b), "righe ricevute: %d", id(righe_buone)); lv_label_set_text(id(l_info2), b);
+
+spi:
+  - id: spi_lcd
+    clk_pin: GPIO14
+    mosi_pin: GPIO13
+    miso_pin: GPIO12
+  - id: spi_touch
+    clk_pin: GPIO25
+    mosi_pin: GPIO32
+    miso_pin: GPIO39
+
+output:
+  - platform: ledc
+    pin: GPIO21
+    id: retro_pwm
+
+light:
+  - platform: monochromatic
+    output: retro_pwm
+    name: "Retroilluminazione"
+    id: retro
+    restore_mode: ALWAYS_ON
+
+display:
+  - platform: mipi_spi
+    model: ILI9341
+    id: lcd
+    spi_id: spi_lcd
+    cs_pin: GPIO15
+    dc_pin: GPIO2
+    data_rate: 40MHz
+    color_order: BGR
+    invert_colors: false
+    auto_clear_enabled: false
+    update_interval: never
+
+touchscreen:
+  - platform: xpt2046
+    id: tocco
+    spi_id: spi_touch
+    cs_pin: GPIO33
+    interrupt_pin: GPIO36
+    update_interval: 50ms
+    threshold: 400
+    # Taratura misurata il 27/11/2026 toccando tre angoli (valori grezzi del sensore, schermo in orizzontale):
+    # in alto a sinistra (400, 290), in alto a destra (385, 3650), in basso a destra (3810, 3680).
+    # L'asse x del sensore e' quindi l'altezza dello schermo e l'asse y la larghezza. LVGL con la rotazione di 90 gradi
+    # scambia gia' gli assi ma ribalta la verticale: per questo serve mirror_x.
+    calibration:
+      x_min: 390
+      x_max: 3810
+      y_min: 290
+      y_max: 3650
+    transform:
+      mirror_x: true
+    # il primo tocco a schermo in stand-by serve solo a riaccenderlo
+    on_release:
+      - if:
+          condition: lvgl.is_paused
+          then:
+            - lvgl.resume:
+            - lvgl.widget.redraw:
+            - light.turn_on:
+                id: retro
+                brightness: !lambda return id(luce).state / 100.0f;
+
+script:
+  - id: evidenzia
+    parameters:
+      n: int
+    then:
+      - lambda: |-
+          lv_obj_t *b[5] = {id(nav_0), id(nav_1), id(nav_2), id(nav_3), id(nav_4)};
+          for (int i = 0; i < 5; i++) lv_obj_set_style_bg_color(b[i], i == n ? lv_color_hex(0x2B6CB0) : lv_color_hex(0x1B2128), 0);
+  - id: cambia_standby
+    parameters:
+      passo: int
+    then:
+      - lambda: |-
+          const int scelte[5] = {0, 1, 5, 15, 60};
+          int ora = (int) id(standby_min).state, k = 0;
+          for (int i = 0; i < 5; i++) if (scelte[i] == ora) k = i;
+          k = std::max(0, std::min(4, k + passo));
+          auto call = id(standby_min).make_call(); call.set_value(scelte[k]); call.perform();
+  - id: mostra_preferenze
+    then:
+      - lambda: |-
+          char b[48];
+          snprintf(b, sizeof(b), "%.0f %%", id(luce).state); lv_label_set_text(id(l_luce), b);
+          lv_slider_set_value(id(s_luce), (int) id(luce).state, LV_ANIM_OFF);
+          int m = (int) id(standby_min).state;
+          if (m == 0) snprintf(b, sizeof(b), "mai"); else snprintf(b, sizeof(b), "%d min", m);
+          lv_label_set_text(id(l_standby), b);
+          lv_label_set_text(id(l_instandby), id(in_standby).current_option().c_str());
+
+number:
+  - platform: template
+    id: luce
+    name: "Luce dello schermo"
+    icon: "mdi:brightness-6"
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 5
+    initial_value: 80
+    restore_value: true
+    optimistic: true
+    on_value:
+      - light.turn_on:
+          id: retro
+          brightness: !lambda return x / 100.0f;
+      - script.execute: mostra_preferenze
+  - platform: template
+    id: standby_min
+    name: "Stand-by dopo (minuti, 0 = mai)"
+    icon: "mdi:timer-outline"
+    min_value: 0
+    max_value: 60
+    step: 1
+    initial_value: 5
+    restore_value: true
+    optimistic: true
+    on_value:
+      - script.execute: mostra_preferenze
+
+select:
+  - platform: template
+    id: in_standby
+    name: "In stand-by"
+    icon: "mdi:monitor-off"
+    options:
+      - "Schermo spento"
+      - "Schermo attenuato"
+    initial_option: "Schermo spento"
+    restore_value: true
+    optimistic: true
+    on_value:
+      - script.execute: mostra_preferenze
+
+lvgl:
+  displays:
+    - lcd
+  touchscreens:
+    - tocco
+  # schermo in orizzontale (320 x 240): la rotazione la fa LVGL, e gira anche le coordinate del tocco
+  rotation: 90
+  on_idle:
+    timeout: !lambda "return id(standby_min).state < 0.5f ? 4000000000UL : (uint32_t) (id(standby_min).state * 60000.0f);"
+    then:
+      - if:
+          condition:
+            lambda: return id(in_standby).current_option() == std::string("Schermo attenuato");
+          then:
+            - light.turn_on:
+                id: retro
+                brightness: 10%
+          else:
+            - light.turn_off: retro
+      - lvgl.pause:
+  top_layer:
+    widgets:
+      - button:
+          id: nav_0
+          x: 0
+          y: 196
+          width: 80
+          height: 44
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x101418
+          radius: 0
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "Schema"
+                text_font: montserrat_12
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_schema
+            - script.execute:
+                id: evidenzia
+                n: 0
+      - button:
+          id: nav_1
+          x: 80
+          y: 196
+          width: 80
+          height: 44
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x101418
+          radius: 0
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "Solare"
+                text_font: montserrat_12
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_solare
+            - script.execute:
+                id: evidenzia
+                n: 1
+      - button:
+          id: nav_2
+          x: 160
+          y: 196
+          width: 80
+          height: 44
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x101418
+          radius: 0
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "Caldaia"
+                text_font: montserrat_12
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_caldaia
+            - script.execute:
+                id: evidenzia
+                n: 2
+      - button:
+          id: nav_3
+          x: 240
+          y: 196
+          width: 80
+          height: 44
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x101418
+          radius: 0
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "Impianto"
+                text_font: montserrat_12
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_impianto
+            - script.execute:
+                id: evidenzia
+                n: 3
+      - button:
+          id: nav_4
+          x: 282
+          y: 160
+          width: 34
+          height: 32
+          bg_color: 0x1B2128
+          bg_opa: COVER
+          border_width: 1
+          border_color: 0x3A4450
+          radius: 4
+          shadow_width: 0
+          pad_all: 0
+          widgets:
+            - label:
+                align: CENTER
+                text: "\uF013"
+                text_font: montserrat_16
+                text_color: 0xE8EAED
+          on_click:
+            - lvgl.page.show: p_pref
+            - script.execute:
+                id: evidenzia
+                n: 4
+  pages:
+    - id: p_schema
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - obj:
+            x: 8
+            y: 8
+            width: 96
+            height: 70
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 14
+            y: 12
+            text: "Collettore"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_s1
+            x: 14
+            y: 28
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xF6AD55
+        - label:
+            id: l_pompa
+            x: 14
+            y: 58
+            text: "pompa --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - obj:
+            x: 8
+            y: 84
+            width: 96
+            height: 70
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 14
+            y: 88
+            text: "Termosifoni"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_consenso
+            x: 14
+            y: 105
+            text: "--"
+            text_font: montserrat_14
+            text_color: 0x68D391
+        - label:
+            id: l_tmr
+            x: 14
+            y: 122
+            text: "-- > --"
+            text_font: montserrat_12
+            text_color: 0xE8EAED
+        - label:
+            id: l_term
+            x: 14
+            y: 134
+            text: "termostato --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - obj:
+            id: f_alto
+            x: 114
+            y: 8
+            width: 92
+            height: 49
+            bg_color: 0x3A4450
+            bg_opa: COVER
+            border_width: 0
+            border_color: 0x3A4450
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 120
+            y: 11
+            text: "alto"
+            text_font: montserrat_12
+            text_color: 0xFFFFFF
+        - label:
+            id: l_alto
+            x: 150
+            y: 24
+            text: "--"
+            text_font: montserrat_20
+            text_color: 0xFFFFFF
+        - obj:
+            id: f_b
+            x: 114
+            y: 57
+            width: 92
+            height: 49
+            bg_color: 0x3A4450
+            bg_opa: COVER
+            border_width: 0
+            border_color: 0x3A4450
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 120
+            y: 60
+            text: "b"
+            text_font: montserrat_12
+            text_color: 0xFFFFFF
+        - label:
+            id: l_b
+            x: 150
+            y: 73
+            text: "--"
+            text_font: montserrat_20
+            text_color: 0xFFFFFF
+        - obj:
+            id: f_basso
+            x: 114
+            y: 106
+            width: 92
+            height: 49
+            bg_color: 0x3A4450
+            bg_opa: COVER
+            border_width: 0
+            border_color: 0x3A4450
+            radius: 0
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 120
+            y: 109
+            text: "basso"
+            text_font: montserrat_12
+            text_color: 0xFFFFFF
+        - label:
+            id: l_basso
+            x: 150
+            y: 122
+            text: "--"
+            text_font: montserrat_20
+            text_color: 0xFFFFFF
+        - obj:
+            x: 216
+            y: 8
+            width: 96
+            height: 70
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 222
+            y: 12
+            text: "Caldaia"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_cald_t
+            x: 222
+            y: 28
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xFC8181
+        - label:
+            id: l_cald_s
+            x: 222
+            y: 58
+            text: "non collegata"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - obj:
+            x: 216
+            y: 84
+            width: 96
+            height: 70
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            pad_all: 0
+            scrollable: false
+            clickable: false
+        - label:
+            x: 222
+            y: 88
+            text: "Acqua calda"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_acsm
+            x: 222
+            y: 104
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            id: l_acsf
+            x: 222
+            y: 134
+            text: "fredda --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_riga
+            x: 8
+            y: 166
+            text: "in attesa dei dati dalla centralina..."
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+    - id: p_solare
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - label:
+            x: 12
+            y: 10
+            text: "Collettore"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_s1
+            x: 12
+            y: 26
+            text: "--"
+            text_font: montserrat_28
+            text_color: 0xF6AD55
+        - label:
+            x: 170
+            y: 10
+            text: "Ritorno (S4)"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_s4
+            x: 170
+            y: 26
+            text: "--"
+            text_font: montserrat_28
+            text_color: 0xE8EAED
+        - label:
+            x: 12
+            y: 74
+            text: "Puffer alto (S3)"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_s3
+            x: 12
+            y: 90
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            x: 170
+            y: 74
+            text: "Puffer basso (S2)"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_s2
+            x: 170
+            y: 90
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            x: 12
+            y: 126
+            text: "Pompa solare"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_pompa
+            x: 12
+            y: 142
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            x: 170
+            y: 126
+            text: "Calore totale"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l2_calore
+            x: 170
+            y: 142
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            id: l2_stato
+            x: 12
+            y: 176
+            text: "regolatore: --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+    - id: p_caldaia
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - label:
+            x: 12
+            y: 8
+            text: "Stato"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_stato
+            x: 12
+            y: 24
+            text: "non collegata"
+            text_font: montserrat_22
+            text_color: 0x9AA4B1
+        - label:
+            x: 196
+            y: 8
+            text: "Allarme"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_allarme
+            x: 196
+            y: 24
+            text: "--"
+            text_font: montserrat_22
+            text_color: 0xE8EAED
+        - label:
+            x: 12
+            y: 62
+            text: "Acqua"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_acqua
+            x: 12
+            y: 78
+            text: "--"
+            text_font: montserrat_26
+            text_color: 0xFC8181
+        - label:
+            x: 116
+            y: 62
+            text: "Boiler"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_boiler
+            x: 116
+            y: 78
+            text: "--"
+            text_font: montserrat_26
+            text_color: 0xE8EAED
+        - label:
+            x: 220
+            y: 62
+            text: "Fumi"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_fumi
+            x: 220
+            y: 78
+            text: "--"
+            text_font: montserrat_26
+            text_color: 0xE8EAED
+        - label:
+            x: 12
+            y: 120
+            text: "Potenza"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_potenza
+            x: 12
+            y: 136
+            text: "--"
+            text_font: montserrat_20
+            text_color: 0xE8EAED
+        - label:
+            x: 116
+            y: 120
+            text: "Pressione"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: c_pressione
+            x: 116
+            y: 136
+            text: "--"
+            text_font: montserrat_20
+            text_color: 0xE8EAED
+        - label:
+            id: c_nota
+            x: 12
+            y: 172
+            text: "collegamento Bluetooth: --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+    - id: p_impianto
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - label:
+            x: 12
+            y: 8
+            text: "Consenso pompa"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            id: b_auto
+            x: 12
+            y: 24
+            width: 144
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Automatico"
+                  text_font: montserrat_14
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(uart_centralina).write_str("$K,modo,0\n");
+        - button:
+            id: b_man
+            x: 164
+            y: 24
+            width: 144
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Manuale"
+                  text_font: montserrat_14
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  id(uart_centralina).write_str("$K,modo,1\n");
+        - label:
+            x: 12
+            y: 68
+            text: "Blocco sotto"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            x: 164
+            y: 68
+            text: "Libera sopra"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 12
+            y: 84
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "-"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  char r[32]; snprintf(r, sizeof(r), "$K,blocco,%.1f\n", id(v_blocco) - 0.5f); id(uart_centralina).write_str(r);
+        - label:
+            id: l_blocco
+            x: 58
+            y: 92
+            text: "--"
+            text_font: montserrat_18
+            text_color: 0xE8EAED
+        - button:
+            x: 116
+            y: 84
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "+"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  char r[32]; snprintf(r, sizeof(r), "$K,blocco,%.1f\n", id(v_blocco) + 0.5f); id(uart_centralina).write_str(r);
+        - button:
+            x: 164
+            y: 84
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "-"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  char r[32]; snprintf(r, sizeof(r), "$K,libera,%.1f\n", id(v_libera) - 0.5f); id(uart_centralina).write_str(r);
+        - label:
+            id: l_libera
+            x: 210
+            y: 92
+            text: "--"
+            text_font: montserrat_18
+            text_color: 0xE8EAED
+        - button:
+            x: 268
+            y: 84
+            width: 40
+            height: 38
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "+"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  char r[32]; snprintf(r, sizeof(r), "$K,libera,%.1f\n", id(v_libera) + 0.5f); id(uart_centralina).write_str(r);
+        - button:
+            id: b_r1
+            x: 12
+            y: 130
+            width: 144
+            height: 34
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: l_r1
+                  align: CENTER
+                  text: "Pompa: --"
+                  text_font: montserrat_12
+                  text_color: 0xE8EAED
+            on_click:
+              - lambda: |-
+                  if (id(v_modo) == 1) id(uart_centralina).write_str(id(v_r1) ? "$K,rele1,0\n" : "$K,rele1,1\n");
+        - label:
+            id: l_r2
+            x: 164
+            y: 134
+            text: "Uscita caldaia: --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_r2b
+            x: 164
+            y: 150
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_imp
+            x: 12
+            y: 172
+            text: "--"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+    - id: p_pref
+      bg_color: 0x101418
+      bg_opa: COVER
+      scrollable: false
+      widgets:
+        - label:
+            x: 12
+            y: 6
+            text: "Luce dello schermo"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_luce
+            x: 250
+            y: 6
+            text: "--"
+            text_font: montserrat_12
+            text_color: 0xE8EAED
+        - slider:
+            id: s_luce
+            x: 20
+            y: 30
+            width: 280
+            height: 14
+            min_value: 10
+            max_value: 100
+            value: 80
+            on_release:
+              - number.set:
+                  id: luce
+                  value: !lambda return x;
+        - label:
+            x: 12
+            y: 58
+            text: "Stand-by dopo"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 12
+            y: 74
+            width: 40
+            height: 36
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "-"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - script.execute:
+                  id: cambia_standby
+                  passo: -1
+        - label:
+            id: l_standby
+            x: 60
+            y: 82
+            text: "--"
+            text_font: montserrat_16
+            text_color: 0xE8EAED
+        - button:
+            x: 116
+            y: 74
+            width: 40
+            height: 36
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "+"
+                  text_font: montserrat_20
+                  text_color: 0xE8EAED
+            on_click:
+              - script.execute:
+                  id: cambia_standby
+                  passo: 1
+        - label:
+            x: 164
+            y: 58
+            text: "In stand-by"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 164
+            y: 74
+            width: 144
+            height: 36
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  id: l_instandby
+                  align: CENTER
+                  text: "--"
+                  text_font: montserrat_14
+                  text_color: 0xE8EAED
+            on_click:
+              - select.next: in_standby
+        - label:
+            id: l_info1
+            x: 12
+            y: 120
+            text: "rete: --"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_info2
+            x: 12
+            y: 136
+            text: "righe ricevute: 0"
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - label:
+            id: l_info3
+            x: 12
+            y: 152
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x9AA4B1
+        - button:
+            x: 164
+            y: 152
+            width: 144
+            height: 36
+            bg_color: 0x171C22
+            bg_opa: COVER
+            border_width: 1
+            border_color: 0x3A4450
+            radius: 4
+            shadow_width: 0
+            pad_all: 0
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "Riavvia display"
+                  text_font: montserrat_12
+                  text_color: 0xE8EAED
+            on_click:
+              - lvgl.widget.show: conferma_riavvio
+        - obj:
+            id: conferma_riavvio
+            hidden: true
+            x: 30
+            y: 40
+            width: 260
+            height: 120
+            bg_color: 0x1B2128
+            bg_opa: COVER
+            border_width: 2
+            border_color: 0xF6AD55
+            radius: 6
+            pad_all: 0
+            scrollable: false
+            widgets:
+              - label:
+                  x: 16
+                  y: 14
+                  text: "Riavviare il display?"
+                  text_font: montserrat_16
+                  text_color: 0xE8EAED
+              - button:
+                  x: 16
+                  y: 62
+                  width: 104
+                  height: 40
+                  bg_color: 0x171C22
+                  border_width: 1
+                  border_color: 0x3A4450
+                  shadow_width: 0
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Annulla"
+                        text_color: 0xE8EAED
+                  on_click:
+                    - lvgl.widget.hide: conferma_riavvio
+              - button:
+                  x: 136
+                  y: 62
+                  width: 104
+                  height: 40
+                  bg_color: 0xC05621
+                  border_width: 0
+                  shadow_width: 0
+                  widgets:
+                    - label:
+                        align: CENTER
+                        text: "Riavvia"
+                        text_color: 0xFFFFFF
+                  on_click:
+                    - button.press: riavvia
+
+sensor:
+  - platform: template
+    name: "Righe ricevute dalla centralina"
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 30s
+    lambda: return id(righe_buone);
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "Indirizzo IP"
+      on_value:
+        - lambda: |-
+            std::string s = "rete: " + x;
+            lv_label_set_text(id(l_info1), s.c_str());
+  - platform: version
+    name: "Versione"
+    hide_timestamp: true
+    on_value:
+      - lambda: |-
+          std::string s = "ESPHome " + x;
+          lv_label_set_text(id(l_info3), s.c_str());
+
+button:
+  - platform: restart
+    id: riavvia
+    name: "Riavvia"

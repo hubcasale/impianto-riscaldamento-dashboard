@@ -88,17 +88,15 @@ template:
           {% elif s == 'non_disponibile' or s in ['unknown', 'unavailable'] %}{{ this.state == 'on' }}
           {% else %}{{ s in ['integrazione', 'entrambe'] }}{% endif %}
 
+      # dal 29/11/2026 dal regolatore solare (velocita' della pompa letta via VBus dalla centralina del locale caldaia)
       - name: Caldaia pompa collettore attiva
         unique_id: caldaia_pompa_collettore_attiva
         icon: mdi:pump
         device_class: running
-        availability: "{{ is_state('input_boolean.centralina_pompe_misura_attiva', 'on') }}"
+        availability: "{{ has_value('sensor.solare_pompa') }}"
         delay_on: "00:00:20"
         delay_off: "00:00:30"
-        state: >
-          {% set s = states('sensor.caldaia_centralina_solare_pompe_stato') %}
-          {% if s == 'non_disponibile' or s in ['unknown', 'unavailable'] %}{{ this.state == 'on' }}
-          {% else %}{{ s in ['collettore', 'entrambe'] }}{% endif %}
+        state: "{{ states('sensor.solare_pompa') | float(0) > 0 }}"
 
 sensor:
   - platform: history_stats

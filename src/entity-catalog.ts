@@ -24,6 +24,8 @@ export const ENTITY_GROUPS: EntityGroup[] = [
       { key: "puffer_effective", label: "Puffer: temperatura effettiva" },
       { key: "coil_integ_in", label: "Puffer: pozzetto c (generatore)" },
       { key: "coil_integ_out", label: "Puffer: pozzetto b (minima riscaldamento)" },
+      { key: "puffer_left_b", label: "CLESS: pozzetto b lato riscaldamento (sonda della caldaia)" },
+      { key: "puffer_left_c", label: "CLESS: pozzetto c lato riscaldamento (sonda della caldaia)" },
       { key: "cless_mode", label: "Interruttore «accumulo CLESS»" },
       { key: "eta", label: "Acqua pronta tra (minuti)" },
     ],
@@ -35,6 +37,7 @@ export const ENTITY_GROUPS: EntityGroup[] = [
     items: [
       { key: "collector_temp", label: "Temperatura del collettore" },
       { key: "solar_power", label: "Potenza solare" },
+      { key: "heating_power", label: "Potenza del riscaldamento (termosifoni)" },
       { key: "coil_solar_in", label: "Serpentina solare: ingresso" },
       { key: "coil_solar_out", label: "Serpentina solare: uscita" },
       { key: "collector_pump", label: "Pompa del collettore in funzione" },

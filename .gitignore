@@ -3,3 +3,11 @@ node_modules/
 *.log
 .DS_Store
 dev/bundle.js
+
+# firmware compilati: contengono le password del Wi-Fi
+esphome/firmware/
+
+# copie di prova e bozze locali
+*.bak
+*.dismesso-*
+docs/bozze/

@@ -1,3 +1,7 @@
+# DAL 29/11/2026: la temperatura del collettore e' misurata (sensor.solare_collettore, regolatore solare); la stima
+# del collettore (punti 2-3 qui sotto) e' stata tolta. Restano k e tau, usati dalla previsione della massima in
+# solare_pannello.yaml. In arrivo: potenza ed energia vere dal conteggio del calore del regolatore (OBT).
+#
 # Stima dell'apporto di calore del solare termico SENZA sensori sul circuito:
 # usa solo temperatura esterna, umidita', vento e irraggiamento (sensore ESPHome diretto).
 #
@@ -101,13 +105,6 @@ input_number:
     step: 1
     unit_of_measurement: °
     mode: box
-  solare_termico_t_taratura:
-    name: Solare termico - taratura con temperatura reale collettore (0 = nessuna)
-    min: 0
-    max: 150
-    step: 0.1
-    unit_of_measurement: °C
-    mode: box
   solare_termico_orientamento:
     name: Solare termico - orientamento collettori (180 = sud)
     min: 0
@@ -157,29 +154,9 @@ template:
       ombra: "{{ pompa and el > 3 and gti_g > 100 and (g_poa | float(0)) < 0.5 * gti_g }}"
       gp: "{{ gti_g if ombra else (g_poa | float(0)) }}"
       tss: "{{ ta + states('input_number.solare_termico_k') | float(0.07) * gp * (1 - rh / 600) }}"
-      taratura: "{{ states('input_number.solare_termico_t_taratura') | float(0) }}"
-      # si riparte dal valore interno a piena precisione (attributo t_interna): lo stato e' arrotondato a 0,1 e ad ogni
-      # minuto l'incremento (sotto 0,05 K quando si e' a meno di 7 K dal regime) andava perso, con la curva ferma o a gradini
-      prev: >
-        {% if taratura > 0 %}{{ taratura }}
-        {% else %}{{ state_attr('sensor.solare_termico_t_collettore_stimata', 't_interna') | float(states('sensor.solare_termico_t_collettore_stimata') | float(none)) }}{% endif %}
-      tau: "{{ states('input_number.solare_termico_tau') | float(150) }}"
-      # CON LA POMPA IN MARCIA il fluido porta via il calore: il collettore non e' piu' a regime ma poco sopra il fluido che
-      # arriva alla serpentina (sonda in ingresso, dopo i tubi). Ritarato il 21/10/2026 su due letture del display del
-      # regolatore: 15/10 13:20 collettore 44,2 con ingresso 37,8 e 418 W/m2 sul piano; 21/10 14:18 collettore 25,5 con
-      # ingresso 23,0 e 128 W/m2: differenza = 0,8 + 0,0134 x W/m2 (6,4 e 2,5 K). Senza questa correzione il modello a
-      # regime (31,4 oggi) restava 6 K sopra il valore letto. Il valore interno segue la misura, cosi' quando la pompa si
-      # ferma il collettore riparte da li' con la sua inerzia.
-      ing: "{{ states('sensor.solare_termico_solare_serpentina_ingresso') | float(none) }}"
-      t_pompa: "{{ (ing + 0.8 + 0.0134 * gp) if (pompa and ing is not none) else none }}"
-      tc: >
-        {% if t_pompa is not none %}
-          {{ t_pompa }}
-        {% elif prev is none %}
-          {{ tss }}
-        {% else %}
-          {{ prev + (tss - prev) * (1 - 2.718281828 ** (-1 / tau)) }}
-        {% endif %}
+      # dal 29/11/2026 la temperatura del collettore e' MISURATA dal regolatore solare (RESOL CS Plus, sonda S1, letta
+      # dalla centralina del locale caldaia): la stima con inerzia termica e la sua taratura sono state tolte.
+      tc: "{{ states('sensor.solare_collettore') | float(ta) }}"
       area: "{{ states('input_number.solare_termico_area') | float(3.66) }}"
       eta0: "{{ states('input_number.solare_termico_eta0') | float(0.74) }}"
       a1: "{{ states('input_number.solare_termico_a1') | float(3.82) + states('input_number.solare_termico_coeff_vento') | float(0.4) * wind }}"
@@ -193,21 +170,6 @@ template:
         {% if gpc <= 0 %}0{% else %}{{ [[eta0 - a1 * dt / gpc - a2 * dt * dt / gpc, 0] | max, eta0] | min }}{% endif %}
       potenza: "{{ (area * gpc * eta / 1000) if gp >= soglia else 0 }}"
     sensor:
-      - name: Solare termico T collettore stimata
-        unique_id: solare_termico_t_collettore_stimata
-        unit_of_measurement: °C
-        device_class: temperature
-        state_class: measurement
-        availability: >
-          {{ has_value('sensor.temperatura_esterna_2_decimali')
-             and has_value('sensor.esterno_e_garage_stazione_meteo_sqm_irraggiamento_solare_stimato')
-             and has_value('sun.sun') }}
-        state: "{{ tc | float | round(1) }}"
-        attributes:
-          t_regime: "{{ tss | float | round(1) }}"
-          t_interna: "{{ tc | float | round(4) }}"
-          fonte: "{{ 'pompa in marcia (ingresso serpentina + correzione)' if t_pompa is not none else 'modello a regime con inerzia' }}"
-
       - name: Solare termico irraggiamento sul piano
         unique_id: solare_termico_irraggiamento_piano
         unit_of_measurement: W/m²
@@ -323,21 +285,3 @@ automation:
         data: {value: 270}
       - action: input_boolean.turn_on
         target: {entity_id: input_boolean.solare_termico_defaults_v2_impostati}
-
-  - id: solare_termico_taratura_reset
-    alias: Solare termico - azzera taratura dopo l'applicazione
-    description: Inserendo la temperatura reale del collettore il modello riparte da quel valore; dopo due minuti il campo torna a 0 (anche se era rimasto impostato al riavvio).
-    triggers:
-      - trigger: state
-        entity_id: input_number.solare_termico_t_taratura
-      - trigger: homeassistant
-        event: start
-    conditions:
-      - condition: numeric_state
-        entity_id: input_number.solare_termico_t_taratura
-        above: 0
-    actions:
-      - delay: "00:02:00"
-      - action: input_number.set_value
-        target: {entity_id: input_number.solare_termico_t_taratura}
-        data: {value: 0}

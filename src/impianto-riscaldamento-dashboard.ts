@@ -2,7 +2,7 @@ import "./plant-card";
 import "./schedule-card";
 import "./rooms-card";
 
-const VERSION = "0.5.13";
+const VERSION = "0.5.14";
 
 declare global {
   interface Window {

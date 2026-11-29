@@ -8,6 +8,8 @@ export interface PlantEntities {
   /** temperatura dell'acqua in uscita; se assente si usa la sonda alta */
   outlet?: string;
   solar_power: string;
+  /** potenza ceduta ai termosifoni (kW): portata della pompa x (mandata - ritorno) */
+  heating_power: string;
   /** acceso quando l'impianto usa l'accumulo CLESS al posto del boiler solare e del puffer da 50 L */
   cless_mode: string;
   collector_temp: string;
@@ -89,6 +91,9 @@ export interface PlantEntities {
   panel_max_today: string;
   /** puffer: lettura della caldaia oppure, senza Internet, stima dalla sonda in ingresso alla serpentina */
   puffer_effective: string;
+  /** CLESS: pozzetti b e c del lato riscaldamento (sinistra), letti dalla caldaia quando le sue sonde saranno montate */
+  puffer_left_b: string;
+  puffer_left_c: string;
   /** il termostato del riscaldamento (modalita', con soglia e attesa del puffer) e il suo "sta scaldando" */
   thermo_mode: string;
   heat_call: string;
@@ -123,8 +128,9 @@ export const DEFAULT_ENTITIES: PlantEntities = {
   boiler_top: "sensor.boiler_solare_alto_stimato",
   boiler_bottom: "sensor.boiler_solare_basso_stimato",
   solar_power: "sensor.solare_termico_potenza",
+  heating_power: "sensor.termosifoni_potenza",
   cless_mode: "input_boolean.impianto_modo_cless",
-  collector_temp: "sensor.solare_termico_t_collettore_stimata",
+  collector_temp: "sensor.solare_collettore",
   puffer: "sensor.casale_temperatura_boiler",
   stove_state: "sensor.casale_stato",
   season: "sensor.garage_casale_stagione",
@@ -178,6 +184,8 @@ export const DEFAULT_ENTITIES: PlantEntities = {
   panel_max: "sensor.solare_pannello_massima_prevista",
   panel_max_today: "sensor.solare_pannello_massima_oggi",
   puffer_effective: "sensor.puffer_temperatura_effettiva",
+  puffer_left_b: "",
+  puffer_left_c: "",
   thermo_mode: "sensor.termostato_riscaldamento_modalita",
   heat_call: "binary_sensor.termostato_riscaldamento_sta_scaldando",
   gti_station: "sensor.solare_termico_irraggiamento_sul_piano",
