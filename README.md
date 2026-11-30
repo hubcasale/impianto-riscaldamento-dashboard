@@ -1,5 +1,12 @@
 # Impianto riscaldamento dashboard
 
+> [!IMPORTANT]
+> **Repository archiviato.**
+> - Le **schede** (`impianto-overview-card`, `caldaia-schedule-card`, `impianto-rooms-card`) ora fanno parte del modulo **Riscaldamento** di **[Home Hubcasale](https://github.com/hubcasale/home-hubcasale)**, con gli stessi nomi: le plance non cambiano. Per passare, installa Home Hubcasale, accendi il modulo Riscaldamento, rimuovi questa scheda da HACS e ricarica la pagina. [Guida delle schede](https://github.com/hubcasale/home-hubcasale/blob/main/docs/moduli/impianto-schede.md).
+> - Firmware ESPHome, hardware, pacchetti di Home Assistant e documentazione sono stati spostati in un repository privato.
+>
+> *Archived: the cards are now part of Home Hubcasale (Riscaldamento module).*
+
 Schede Lovelace per Home Assistant e firmware ESPHome per un impianto con **accumulo REQ.A CLESS 600 2S**,
 **caldaia a pellet Micronova (Nobis Polygon)**, **solare termico** con regolatore RESOL DeltaSol CS Plus e termosifoni.
 La caldaia è letta dall'integrazione [`aguaiot_hubcasale`](https://github.com/hubcasale/home_assistant_micronova_agua_iot_hubcasale).
